@@ -10,6 +10,9 @@
   let latestSnapshot = null;
   let reconnectTimer = null;
   let reconnectDelay = 800;
+  let prevLines = 0;
+  let prevLockedCount = 0;
+  let prevPhase = 'lobby';
 
   // ---------- Elements ----------
   const lobbyView = document.getElementById('lobbyView');
@@ -46,10 +49,14 @@
   const overlayEyebrow = document.getElementById('overlayEyebrow');
   const overlayTitle = document.getElementById('overlayTitle');
   const overlayMessage = document.getElementById('overlayMessage');
-  const overlayScore = document.getElementById('overlayScore');
   const overlayLines = document.getElementById('overlayLines');
   const overlayLevel = document.getElementById('overlayLevel');
+  const overlayPieces = document.getElementById('overlayPieces');
+  const leaderboardEl = document.getElementById('leaderboard');
+  const killerNote = document.getElementById('killerNote');
   const playAgainBtn = document.getElementById('playAgainBtn');
+  const backToLobbyBtn = document.getElementById('backToLobbyBtn');
+  const quitBtn = document.getElementById('quitBtn');
 
   // ---------- Tetromino shapes for preview ----------
   const SHAPES = {
@@ -64,6 +71,50 @@
 
   function isDarkMode() {
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+
+  // ---------- Sound (Web Audio, no assets) ----------
+  let audioCtx = null;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+  function beep({freq=440, dur=0.06, type='sine', vol=0.05, sweep=0, when=0}) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + when;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (sweep) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq + sweep), t0 + dur);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+  function sfxMove() { beep({freq: 220, dur: 0.03, type:'square', vol:0.025}); }
+  function sfxRotate() { beep({freq: 330, dur: 0.04, type:'square', vol:0.025}); }
+  function sfxSoftDrop() { beep({freq: 160, dur: 0.025, type:'triangle', vol:0.02}); }
+  function sfxHardDrop() { beep({freq: 120, dur: 0.08, type:'sawtooth', vol:0.035, sweep:-40}); }
+  function sfxLock() { beep({freq: 180, dur: 0.07, type:'triangle', vol:0.04, sweep:-60}); }
+  function sfxLineClear() { beep({freq: 520, dur: 0.08, type:'sine', vol:0.05}); beep({freq: 780, dur: 0.1, type:'sine', vol:0.05, when:0.06}); }
+  function sfxGameOver() { beep({freq: 260, dur: 0.12, type:'triangle', vol:0.05, sweep:-120}); beep({freq: 160, dur: 0.18, type:'triangle', vol:0.04, when:0.1, sweep:-80}); }
+  function sfxReady() { beep({freq: 440, dur: 0.06, type:'sine', vol:0.04}); beep({freq: 660, dur: 0.08, type:'sine', vol:0.04, when:0.05}); }
+  function playInputSound(action) {
+    if (action === 'left' || action === 'right') sfxMove();
+    else if (action === 'rotate') sfxRotate();
+    else if (action === 'soft_drop') sfxSoftDrop();
+    else if (action === 'hard_drop') sfxHardDrop();
   }
 
   const SHAPE_CELLS = {
@@ -130,14 +181,8 @@
       return false;
     }
     if (action === 'hard_drop') {
-      let moved = false;
-      while (canPlaceLocal(snap, kind, rot, x, y + 1, myId)) { y += 1; moved = true; }
-      if (moved) {
-        piece.x = x; piece.y = y; piece.rotation = rot;
-        piece.cells = shapeCells(kind, rot).map(([dx,dy]) => [x+dx, y+dy]);
-      }
-      // even if not moved, server will handle hard drop; still return true to render
-      return moved;
+      // Don't predict hard drop locally; server resolves collisions/locks authoritatively.
+      return false;
     }
     return false;
   }
@@ -255,6 +300,9 @@
       case 'game_start':
         phase = 'playing';
         hideOverlay();
+        prevLines = 0;
+        prevLockedCount = 0;
+        sfxReady();
         syncView();
         renderPlayers();
         break;
@@ -268,7 +316,8 @@
 
       case 'game_over':
         phase = 'game_over';
-        showGameOver(msg.score, msg.lines, msg.level);
+        sfxGameOver();
+        showGameOver(msg);
         syncView();
         renderPlayers();
         break;
@@ -319,6 +368,16 @@
         localStorage.setItem('frentris_name', me.name);
       }
     }
+    // sound cues
+    const lockedCount = (snap.locked || []).filter(Boolean).length;
+    if (phase === 'playing' && latestSnapshot) {
+      if ((snap.lines || 0) > prevLines) sfxLineClear();
+      else if (lockedCount > prevLockedCount) sfxLock();
+    }
+    prevLines = snap.lines || 0;
+    prevLockedCount = lockedCount;
+    prevPhase = phase;
+
     syncView();
     renderPlayers();
     renderGame(snap);
@@ -434,6 +493,7 @@
     const pad = 2;
     boardCanvas.width = w * cell + pad * 2;
     boardCanvas.height = h * cell + pad * 2;
+    boardCanvas.style.aspectRatio = boardCanvas.width + ' / ' + boardCanvas.height;
 
     const ctx = boardCtx;
     ctx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
@@ -466,6 +526,29 @@
       }
     }
 
+    // Next-piece hints near spawn points (small, at top)
+    const previews = snap.previews || {};
+    const spawnXs = snap.spawn_xs || {};
+    for (const p of (snap.players || [])) {
+      if (!p.connected) continue;
+      const kind = previews[p.id];
+      const sx = spawnXs[p.id];
+      if (!kind || sx === undefined || sx === null || !shapeCells(kind, 0)) continue;
+      const cells = shapeCells(kind, 0);
+      const mini = Math.max(3, Math.floor(cell * 0.32));
+      ctx.save();
+      ctx.globalAlpha = p.id === myId ? 0.45 : 0.28;
+      ctx.fillStyle = p.color || '#bbb';
+      for (const [dx, dy] of cells) {
+        const gx = (Number(sx) + dx);
+        const gy = dy;
+        const px = pad + gx * cell + Math.floor((cell - mini) / 2);
+        const py = pad + gy * mini + 3;
+        ctx.fillRect(px, py, mini, mini);
+      }
+      ctx.restore();
+    }
+
     // Active pieces
     const active = snap.active_pieces || [];
     // draw others first, then own piece on top
@@ -476,7 +559,7 @@
         const x = coord[0];
         const y = coord[1];
         if (y < 0) continue;
-        drawCell(ctx, x, y, cell, pad, piece.color, isMe ? 1.0 : 0.92, isMe);
+        drawCell(ctx, x, y, cell, pad, piece.color, 1.0, isMe);
       }
     }
 
@@ -597,13 +680,65 @@
   }
 
   // ---------- Overlay ----------
-  function showGameOver(score, lines, level) {
+  function showGameOver(msg) {
+    const score = msg.score || 0;
+    const lines = msg.lines || 0;
+    const level = msg.level || 1;
+    const scores = msg.scores || {};
+    const killerId = msg.killer_id || null;
+
     overlayEyebrow.textContent = 'Round over';
     overlayTitle.textContent = 'Game over';
     overlayMessage.textContent = 'The board filled up! Nice teamwork (or beautiful chaos).';
-    overlayScore.textContent = String(score);
     overlayLines.textContent = String(lines);
     overlayLevel.textContent = String(level);
+
+    // total pieces = sum of positive points awarded (approx) not tracked separately; show sum of max(scores,0)
+    let totalPieces = 0;
+    for (const k in scores) { if (scores[k] > 0) totalPieces += scores[k]; }
+    overlayPieces.textContent = String(totalPieces);
+
+    // Leaderboard
+    const rows = players.map(p => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      ip: p.ip,
+      points: (scores[p.id] !== undefined ? scores[p.id] : 0),
+      isKiller: p.id === killerId,
+      isMe: p.id === myId,
+    }));
+    // include any scored ids not in players list
+    for (const id in scores) {
+      if (!rows.find(r => r.id === id)) {
+        rows.push({id, name: 'Player', color: '#bbb', ip:'', points: scores[id], isKiller: id === killerId, isMe: id === myId});
+      }
+    }
+    rows.sort((a,b) => b.points - a.points || a.name.localeCompare(b.name));
+
+    leaderboardEl.innerHTML = rows.map((r, i) => {
+      const medal = i === 0 ? '🏆 ' : '';
+      const killerTag = r.isKiller ? '<span class="killer-tag">killed the game (-20)</span>' : '';
+      const youTag = r.isMe ? '<span class="player-you">you</span>' : '';
+      return '<div class="leader-row' + (r.isKiller ? ' is-killer' : '') + '">' +
+        '<span class="leader-rank">' + (i+1) + '</span>' +
+        '<span class="player-swatch" style="background:' + escapeHtml(r.color) + '"></span>' +
+        '<span class="leader-name">' + medal + escapeHtml(r.name) + ' ' + youTag + ' ' + killerTag + '</span>' +
+        '<span class="leader-points">' + r.points + ' pts</span>' +
+      '</div>';
+    }).join('');
+
+    if (killerId) {
+      const killer = rows.find(r => r.id === killerId);
+      if (killer) {
+        killerNote.textContent = killer.name + ' triggered game over and lost 20 points.';
+      } else {
+        killerNote.textContent = 'The player who triggered game over lost 20 points.';
+      }
+    } else {
+      killerNote.textContent = '';
+    }
+
     gameOverlay.classList.remove('hidden');
   }
 
@@ -656,7 +791,33 @@
     });
 
     playAgainBtn.addEventListener('click', () => {
+      ensureAudio();
+      sfxReady();
       send({ type: 'play_again' });
+    });
+
+    backToLobbyBtn.addEventListener('click', () => {
+      ensureAudio();
+      send({ type: 'back_to_lobby' });
+    });
+
+    quitBtn.addEventListener('click', () => {
+      send({ type: 'quit' });
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (ws) {
+        ws.onclose = null;
+        try { ws.close(); } catch {}
+        ws = null;
+      }
+      hideOverlay();
+      phase = 'lobby';
+      players = [];
+      latestSnapshot = null;
+      syncView();
+      renderPlayers();
+      setConnection('bad', 'Disconnected');
+      lobbyHint.textContent = 'You left the game. Refresh or press Reconnect to join again.';
+      showKickedNotice('You left the game. You can reconnect anytime.');
     });
 
     reconnectBtn.addEventListener('click', () => {
@@ -681,6 +842,8 @@
       e.preventDefault();
       const action = btn.getAttribute('data-action');
       if (action && phase === 'playing') {
+        ensureAudio();
+        playInputSound(action);
         send({ type: 'input', action });
         if (optimisticInput(action)) {
           renderGame(latestSnapshot);
@@ -706,6 +869,8 @@
 
       if (action) {
         e.preventDefault();
+        ensureAudio();
+        playInputSound(action);
         send({ type: 'input', action });
         if (optimisticInput(action)) {
           renderGame(latestSnapshot);

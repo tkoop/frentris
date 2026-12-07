@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.v11.css" />
 </head>
 <body>
   <div class="page-bg">
@@ -85,16 +85,22 @@
             <div class="board-wrap">
               <canvas id="boardCanvas" width="300" height="600"></canvas>
               <div id="gameOverlay" class="overlay hidden">
-                <div class="overlay-card">
+                <div class="overlay-card overlay-card-wide">
                   <p class="overlay-eyebrow" id="overlayEyebrow">Round over</p>
                   <h3 id="overlayTitle">Game over</h3>
                   <p id="overlayMessage" class="muted">The board filled up! Nice teamwork (or chaos).</p>
                   <div class="overlay-stats">
-                    <div class="stat"><span class="stat-label">Score</span><span class="stat-value" id="overlayScore">0</span></div>
                     <div class="stat"><span class="stat-label">Lines</span><span class="stat-value" id="overlayLines">0</span></div>
                     <div class="stat"><span class="stat-label">Level</span><span class="stat-value" id="overlayLevel">1</span></div>
+                    <div class="stat"><span class="stat-label">Pieces</span><span class="stat-value" id="overlayPieces">0</span></div>
                   </div>
-                  <button id="playAgainBtn" class="btn btn-primary" type="button">Back to lobby</button>
+                  <div class="leaderboard" id="leaderboard"></div>
+                  <p id="killerNote" class="killer-note"></p>
+                  <div class="overlay-actions">
+                    <button id="backToLobbyBtn" class="btn btn-secondary" type="button">Go back to lobby</button>
+                    <button id="playAgainBtn" class="btn btn-primary" type="button">Play again</button>
+                    <button id="quitBtn" class="btn btn-ghost" type="button">Quit</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -156,6 +162,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=5"></script>
+  <script src="/app.v11.js"></script>
 </body>
 </html>

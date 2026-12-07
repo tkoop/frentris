@@ -37,6 +37,8 @@ pub enum ClientMsg {
     Kick { target_id: String },
     Input { action: String },
     PlayAgain {},
+    BackToLobby {},
+    Quit {},
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +59,9 @@ pub struct GameSnapshot {
     pub level: u32,
     pub phase: String,
     pub previews: std::collections::HashMap<String, String>, // player_id -> kind
+    pub spawn_xs: std::collections::HashMap<String, i32>, // player_id -> next spawn x
+    pub scores: std::collections::HashMap<String, i32>, // per-player points
+    pub killer_id: Option<String>,
     pub you: Option<String>,
 }
 
@@ -84,6 +89,8 @@ pub enum ServerMsg {
         score: u32,
         lines: u32,
         level: u32,
+        scores: std::collections::HashMap<String, i32>,
+        killer_id: Option<String>,
     },
     Kicked {
         message: String,

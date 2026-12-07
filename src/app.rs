@@ -39,6 +39,12 @@ pub enum Command {
     PlayAgain {
         conn_id: String,
     },
+    BackToLobby {
+        conn_id: String,
+    },
+    Quit {
+        conn_id: String,
+    },
     Tick,
 }
 
@@ -148,6 +154,8 @@ pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>, bcast_tx: b
                                 score: state.game.score,
                                 lines: state.game.lines,
                                 level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
                             });
                             state.reset_players_ready();
                         } else {
@@ -227,10 +235,12 @@ fn handle_command(
             state.players.retain(|p| p.connected);
             if state.game.phase == Phase::Playing && state.game.active_pieces.is_empty() {
                 let _ = bcast_tx.send(ServerMsg::GameOver {
-                    score: state.game.score,
-                    lines: state.game.lines,
-                    level: state.game.level,
-                });
+                                score: state.game.score,
+                                lines: state.game.lines,
+                                level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
+                            });
                 state.game.reset_to_lobby();
                 state.reset_players_ready();
             }
@@ -296,10 +306,12 @@ fn handle_command(
                 } else if state.game.active_pieces.is_empty() {
                     // end round
                     let _ = bcast_tx.send(ServerMsg::GameOver {
-                        score: state.game.score,
-                        lines: state.game.lines,
-                        level: state.game.level,
-                    });
+                                score: state.game.score,
+                                lines: state.game.lines,
+                                level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
+                            });
                     state.game.reset_to_lobby();
                     state.reset_players_ready();
                     state.broadcast_lobby(bcast_tx);
@@ -388,6 +400,8 @@ fn handle_command(
                                 score: state.game.score,
                                 lines: state.game.lines,
                                 level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
                             });
                             state.reset_players_ready();
                         }
@@ -431,24 +445,80 @@ fn handle_command(
                 state.broadcast_state(bcast_tx);
                 if state.game.phase == Phase::GameOver {
                     let _ = bcast_tx.send(ServerMsg::GameOver {
-                        score: state.game.score,
-                        lines: state.game.lines,
-                        level: state.game.level,
-                    });
+                                score: state.game.score,
+                                lines: state.game.lines,
+                                level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
+                            });
                     state.reset_players_ready();
                 }
             }
         }
         Command::PlayAgain { conn_id } => {
-            // Move everyone back to lobby when game is over
+            // "Play again": return to lobby and mark this player ready.
             if state.game.phase == Phase::GameOver {
                 state.game.reset_to_lobby();
                 state.reset_players_ready();
+                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
+                    p.ready = true;
+                }
                 state.broadcast_lobby(bcast_tx);
             } else if state.game.phase == Phase::Lobby {
-                // ignore
                 let _ = conn_id;
             }
+        }
+        Command::BackToLobby { conn_id } => {
+            // "Go back to lobby": return to lobby and make this person not ready.
+            if state.game.phase == Phase::GameOver {
+                state.game.reset_to_lobby();
+                state.reset_players_ready();
+                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
+                    p.ready = false;
+                }
+                state.broadcast_lobby(bcast_tx);
+            } else if state.game.phase == Phase::Lobby {
+                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
+                    p.ready = false;
+                }
+                state.broadcast_lobby(bcast_tx);
+            }
+        }
+        Command::Quit { conn_id } => {
+            // Remove the player entirely.
+            state.conns.remove(&conn_id);
+            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id) {
+                p.connected = false;
+                p.ready = false;
+            }
+            if state.game.phase == Phase::Playing {
+                state.game.remove_player_piece(&conn_id);
+                let any_connected = state.players.iter().any(|p| p.connected);
+                if !any_connected {
+                    state.game.reset_to_lobby();
+                    state.players.clear();
+                } else if state.game.active_pieces.is_empty() {
+                    let _ = bcast_tx.send(ServerMsg::GameOver {
+                        score: state.game.score,
+                        lines: state.game.lines,
+                        level: state.game.level,
+                        scores: state.game.scores.clone(),
+                        killer_id: state.game.killer_id.clone(),
+                    });
+                    state.game.reset_to_lobby();
+                    state.reset_players_ready();
+                    state.broadcast_lobby(bcast_tx);
+                    return;
+                } else {
+                    state.broadcast_state(bcast_tx);
+                }
+            } else {
+                state.players.retain(|p| p.connected);
+                if state.players.is_empty() {
+                    state.game.reset_to_lobby();
+                }
+            }
+            state.broadcast_lobby(bcast_tx);
         }
         Command::Tick => {
             // handled in select loop

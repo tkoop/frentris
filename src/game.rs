@@ -54,6 +54,8 @@ pub struct Game {
     pub score: u32,
     pub lines: u32,
     pub level: u32,
+    pub scores: HashMap<String, i32>,
+    pub killer_id: Option<String>,
 }
 
 impl Game {
@@ -68,6 +70,8 @@ impl Game {
             score: 0,
             lines: 0,
             level: 1,
+            scores: HashMap::new(),
+            killer_id: None,
         }
     }
 
@@ -81,6 +85,8 @@ impl Game {
         self.score = 0;
         self.lines = 0;
         self.level = 1;
+        self.scores.clear();
+        self.killer_id = None;
     }
 
     pub fn start(&mut self, players: &[Player]) -> Result<(), String> {
@@ -109,8 +115,11 @@ impl Game {
         self.bags.clear();
         self.previews.clear();
         self.spawn_xs.clear();
+        self.scores.clear();
+        self.killer_id = None;
         let mut rng = rand::thread_rng();
         for (i, p) in active.iter().enumerate() {
+            self.scores.insert(p.id.clone(), 0);
             let mut queue = shuffled_bag(&mut rng);
             let cur = queue.remove(0);
             if queue.is_empty() {
@@ -119,7 +128,7 @@ impl Game {
             let pre = queue[0];
             let spawn_x = board::spawn_x_for_player(i, active.len(), width);
             self.spawn_xs.insert(p.id.clone(), spawn_x);
-            let piece = ActivePiece {
+            let mut piece = ActivePiece {
                 owner_id: p.id.clone(),
                 color: p.color.clone(),
                 kind: cur,
@@ -127,12 +136,40 @@ impl Game {
                 x: spawn_x,
                 y: 0,
             };
-            let can = board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces);
+            // If spawn overlaps another active piece, adjust left/right (not to avoid locked pieces).
+            let base_x = piece.x;
+            if board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y) {
+                if !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
+                    let mut found = false;
+                    'nudge: for offset in 1..=self.board.width.max(10) {
+                        for cand in [base_x + offset, base_x - offset] {
+                            if board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, cand, piece.y)
+                                && board::can_place(&self.board, piece.kind, piece.rotation, cand, piece.y, &piece.owner_id, &self.active_pieces) {
+                                piece.x = cand;
+                                found = true;
+                                break 'nudge;
+                            }
+                        }
+                    }
+                    if !found {
+                        // last resort: nudge up (still not avoiding locked pieces)
+                        let mut guard = 0;
+                        while guard < 8 && !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
+                            if !board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y - 1) { break; }
+                            piece.y -= 1;
+                            guard += 1;
+                        }
+                    }
+                }
+            }
+            let blocked_by_locked = !board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y);
             self.active_pieces.insert(p.id.clone(), piece);
             self.bags.insert(p.id.clone(), BagState { queue });
             self.previews.insert(p.id.clone(), pre);
-            if !can {
+            if blocked_by_locked {
+                self.killer_id = Some(p.id.clone());
                 self.phase = Phase::GameOver;
+                self.apply_game_over_penalty();
             }
         }
     }
@@ -153,6 +190,9 @@ impl Game {
             level: self.level,
             phase: self.phase.as_str().to_string(),
             previews,
+            spawn_xs: self.spawn_xs.clone(),
+            scores: self.scores.clone(),
+            killer_id: self.killer_id.clone(),
             you: you.map(|s| s.to_string()),
         }
     }
@@ -275,14 +315,45 @@ impl Game {
         changed
     }
 
+    fn apply_game_over_penalty(&mut self) {
+        if let Some(killer) = self.killer_id.clone() {
+            let entry = self.scores.entry(killer).or_insert(0);
+            *entry -= 20;
+        }
+    }
+
+    fn award_piece_point(&mut self, player_id: &str) {
+        let entry = self.scores.entry(player_id.to_string()).or_insert(0);
+        *entry += 1;
+    }
+
+    fn trigger_game_over(&mut self, killer_id: &str) {
+        if self.phase == Phase::GameOver {
+            return;
+        }
+        self.killer_id = Some(killer_id.to_string());
+        self.phase = Phase::GameOver;
+        self.apply_game_over_penalty();
+    }
+
     fn lock_and_spawn(&mut self, player_id: &str, players: &[Player]) {
         let Some(piece) = self.active_pieces.get(player_id).cloned() else { return; };
         // if any part is above visible board (y < 0) when locking, that's game over condition too
         let locks_above = piece.cells().iter().any(|(_, y)| *y < 0);
         board::lock_piece(&mut self.board, &piece);
+        // +1 point for every piece you put down
+        self.award_piece_point(player_id);
 
         let cleared = board::clear_full_lines(&mut self.board);
         if cleared > 0 {
+            // If cleared rows shifted locked blocks into active pieces, nudge them up.
+            for piece in self.active_pieces.values_mut() {
+                let mut guard = 0;
+                while guard < 20 && piece.cells().iter().any(|(cx, cy)| *cy >= 0 && self.board.get(*cx, *cy).is_some()) {
+                    piece.y -= 1;
+                    guard += 1;
+                }
+            }
             let add = match cleared {
                 1 => 100,
                 2 => 300,
@@ -296,23 +367,39 @@ impl Game {
 
         if locks_above {
             self.active_pieces.remove(player_id);
-            self.phase = Phase::GameOver;
+            self.trigger_game_over(player_id);
             return;
         }
 
-        // Move this player's spawn point 1 square to the right (wrap around) after each piece locks.
+        // Move this player's spawn point 3 squares to the right (wrap around) after each piece locks.
         if let Some(sx) = self.spawn_xs.get_mut(player_id) {
             let w = self.board.width.max(1);
-            *sx = ((*sx + 1) % w + w) % w;
+            *sx = ((*sx + 3) % w + w) % w;
         }
 
         // spawn next for this player
         self.spawn_next_for(player_id, players);
 
-        // check if spawned piece collides -> game over
+        // check if spawned piece collides -> game over only if blocked by locked/floor.
         if let Some(newp) = self.active_pieces.get(player_id).cloned() {
-            if !board::can_place(&self.board, newp.kind, newp.rotation, newp.x, newp.y, player_id, &self.active_pieces) {
-                self.phase = Phase::GameOver;
+            if !board::can_place_ignore_active(&self.board, newp.kind, newp.rotation, newp.x, newp.y) {
+                self.trigger_game_over(player_id);
+            } else if !board::can_place(&self.board, newp.kind, newp.rotation, newp.x, newp.y, player_id, &self.active_pieces) {
+                // Blocked only by another active piece: nudge up until free.
+                let mut guard = 0;
+                loop {
+                    if guard >= 8 { break; }
+                    let Some(p) = self.active_pieces.get(player_id).cloned() else { break; };
+                    if board::can_place(&self.board, p.kind, p.rotation, p.x, p.y, player_id, &self.active_pieces) { break; }
+                    if !board::can_place_ignore_active(&self.board, p.kind, p.rotation, p.x, p.y - 1) { break; }
+                    if let Some(pm) = self.active_pieces.get_mut(player_id) { pm.y -= 1; }
+                    guard += 1;
+                }
+                if let Some(p2) = self.active_pieces.get(player_id).cloned() {
+                    if !board::can_place_ignore_active(&self.board, p2.kind, p2.rotation, p2.x, p2.y) {
+                        self.trigger_game_over(player_id);
+                    }
+                }
             }
         }
     }
@@ -337,7 +424,7 @@ impl Game {
             bag.queue.extend(shuffled_bag(&mut rand::thread_rng()));
         }
         let preview = bag.queue[0];
-        let spawn_x = if let Some(sx) = self.spawn_xs.get(player_id) {
+        let base_spawn_x = if let Some(sx) = self.spawn_xs.get(player_id) {
             *sx
         } else {
             let connected: Vec<&Player> = players.iter().filter(|p| p.connected).collect();
@@ -347,13 +434,71 @@ impl Game {
             sx
         };
 
+        // Try the logical spawn point first.
+        // You may adjust left/right to avoid other active pieces,
+        // but NOT to avoid locked/settled pieces (that means board is filled up).
+        let mut spawn_x = base_spawn_x;
+        let mut spawn_y = 0i32;
+        let mut found = false;
+        let max_off = self.board.width.max(10);
+
+        if board::can_place_ignore_active(&self.board, kind, 0, base_spawn_x, 0) {
+            // Base spot is not blocked by locked pieces. Try to avoid active pieces by nudging left/right.
+            for offset in 0..=max_off {
+                for cand in [base_spawn_x + offset, base_spawn_x - offset] {
+                    if !board::can_place_ignore_active(&self.board, kind, 0, cand, 0) {
+                        continue; // don't avoid locked pieces
+                    }
+                    if board::can_place(&self.board, kind, 0, cand, 0, player_id, &self.active_pieces) {
+                        spawn_x = cand;
+                        spawn_y = 0;
+                        found = true;
+                        break;
+                    }
+                }
+                if found { break; }
+            }
+            if !found {
+                // All nearby left/right spots that are free of locked pieces are occupied by active pieces.
+                // Nudge up slightly as a last resort (still at same x area), but do not avoid locked pieces.
+                'up: for y_try in [-1, -2, -3, -4] {
+                    for offset in 0..=max_off {
+                        for cand in [base_spawn_x + offset, base_spawn_x - offset] {
+                            if !board::can_place_ignore_active(&self.board, kind, 0, cand, y_try) {
+                                continue;
+                            }
+                            if board::can_place(&self.board, kind, 0, cand, y_try, player_id, &self.active_pieces) {
+                                spawn_x = cand;
+                                spawn_y = y_try;
+                                found = true;
+                                break 'up;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Blocked by locked/settled pieces at the logical spawn point: board is filled up.
+            found = false;
+        }
+
+        if !found && !board::can_place_ignore_active(&self.board, kind, 0, base_spawn_x, 0) {
+            // True game over (locked blocks). Keep base spawn so caller detects it.
+            spawn_x = base_spawn_x;
+            spawn_y = 0;
+        } else if !found {
+            // Couldn't find a non-active-colliding spot; use base and let caller nudge/check.
+            spawn_x = base_spawn_x;
+            spawn_y = 0;
+        }
+
         let piece = ActivePiece {
             owner_id: player_id.to_string(),
             color: player.color.clone(),
             kind,
             rotation: 0,
             x: spawn_x,
-            y: 0,
+            y: spawn_y,
         };
         self.active_pieces.insert(player_id.to_string(), piece);
         self.previews.insert(player_id.to_string(), preview);

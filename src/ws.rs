@@ -113,6 +113,12 @@ async fn handle_socket(socket: WebSocket, state: AppState, ip: String) {
                             ClientMsg::PlayAgain {} => Some(Command::PlayAgain {
                                 conn_id: conn_id_for_read.clone(),
                             }),
+                            ClientMsg::BackToLobby {} => Some(Command::BackToLobby {
+                                conn_id: conn_id_for_read.clone(),
+                            }),
+                            ClientMsg::Quit {} => Some(Command::Quit {
+                                conn_id: conn_id_for_read.clone(),
+                            }),
                         };
                         if let Some(cmd) = cmd {
                             if cmd_tx.send(cmd).is_err() {
