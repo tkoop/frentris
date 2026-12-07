@@ -1,0 +1,94 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerInfo {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub ip: String,
+    pub ready: bool,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CellView {
+    pub color: String,
+    pub owner_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivePieceView {
+    pub owner_id: String,
+    pub color: String,
+    pub kind: String,
+    pub x: i32,
+    pub y: i32,
+    pub rotation: u8,
+    pub cells: Vec<[i32; 2]>, // [x, y] board coordinates
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMsg {
+    Hello { name: Option<String> },
+    SetName { name: String },
+    SetColor { color: String },
+    SetReady { ready: bool },
+    Kick { target_id: String },
+    Input { action: String },
+    PlayAgain {},
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LobbyState {
+    pub players: Vec<PlayerInfo>,
+    pub phase: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameSnapshot {
+    pub board_width: i32,
+    pub board_height: i32,
+    pub locked: Vec<Option<CellView>>, // row-major, len = width*height
+    pub active_pieces: Vec<ActivePieceView>,
+    pub players: Vec<PlayerInfo>,
+    pub score: u32,
+    pub lines: u32,
+    pub level: u32,
+    pub phase: String,
+    pub previews: std::collections::HashMap<String, String>, // player_id -> kind
+    pub you: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Welcome {
+        you: PlayerInfo,
+        phase: String,
+        players: Vec<PlayerInfo>,
+        game: Option<GameSnapshot>,
+    },
+    LobbyUpdate {
+        players: Vec<PlayerInfo>,
+        phase: String,
+    },
+    GameStart {
+        board_width: i32,
+        board_height: i32,
+    },
+    State {
+        snapshot: GameSnapshot,
+    },
+    GameOver {
+        score: u32,
+        lines: u32,
+        level: u32,
+    },
+    Kicked {
+        message: String,
+    },
+    Error {
+        message: String,
+    },
+}

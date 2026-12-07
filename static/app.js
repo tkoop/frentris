@@ -1,0 +1,751 @@
+(() => {
+  'use strict';
+
+  // ---------- State ----------
+  let ws = null;
+  let myId = null;
+  let myColor = '#ccc';
+  let players = [];
+  let phase = 'lobby'; // lobby | playing | game_over
+  let latestSnapshot = null;
+  let reconnectTimer = null;
+  let reconnectDelay = 800;
+
+  // ---------- Elements ----------
+  const lobbyView = document.getElementById('lobbyView');
+  const gameView = document.getElementById('gameView');
+  const playersList = document.getElementById('playersList');
+  const playersListGame = document.getElementById('playersListGame');
+  const playerCountBadge = document.getElementById('playerCountBadge');
+  const playerCountBadgeGame = document.getElementById('playerCountBadgeGame');
+  const nameInput = document.getElementById('nameInput');
+  const colorInput = document.getElementById('colorInput');
+  const saveNameBtn = document.getElementById('saveNameBtn');
+  const readyBtn = document.getElementById('readyBtn');
+  const youColorSwatch = document.getElementById('youColorSwatch');
+  const lobbyHint = document.getElementById('lobbyHint');
+  const waitingNote = document.getElementById('waitingNote');
+  const connectionPill = document.getElementById('connectionPill');
+  const connectionText = document.getElementById('connectionText');
+  const kickedNotice = document.getElementById('kickedNotice');
+  const kickedMessage = document.getElementById('kickedMessage');
+  const reconnectBtn = document.getElementById('reconnectBtn');
+
+  const boardCanvas = document.getElementById('boardCanvas');
+  const boardCtx = boardCanvas.getContext('2d');
+  const previewCanvas = document.getElementById('previewCanvas');
+  const previewCtx = previewCanvas.getContext('2d');
+
+  const scoreValue = document.getElementById('scoreValue');
+  const linesValue = document.getElementById('linesValue');
+  const levelValue = document.getElementById('levelValue');
+  const boardSubtitle = document.getElementById('boardSubtitle');
+  const phaseChip = document.getElementById('phaseChip');
+
+  const gameOverlay = document.getElementById('gameOverlay');
+  const overlayEyebrow = document.getElementById('overlayEyebrow');
+  const overlayTitle = document.getElementById('overlayTitle');
+  const overlayMessage = document.getElementById('overlayMessage');
+  const overlayScore = document.getElementById('overlayScore');
+  const overlayLines = document.getElementById('overlayLines');
+  const overlayLevel = document.getElementById('overlayLevel');
+  const playAgainBtn = document.getElementById('playAgainBtn');
+
+  // ---------- Tetromino shapes for preview ----------
+  const SHAPES = {
+    I: [[0,1],[1,1],[2,1],[3,1]],
+    O: [[1,0],[2,0],[1,1],[2,1]],
+    T: [[1,0],[0,1],[1,1],[2,1]],
+    S: [[1,0],[2,0],[0,1],[1,1]],
+    Z: [[0,0],[1,0],[1,1],[2,1]],
+    J: [[0,0],[0,1],[1,1],[2,1]],
+    L: [[2,0],[0,1],[1,1],[2,1]],
+  };
+
+  function isDarkMode() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+
+  const SHAPE_CELLS = {
+    I: [[[0,1],[1,1],[2,1],[3,1]], [[2,0],[2,1],[2,2],[2,3]], [[0,2],[1,2],[2,2],[3,2]], [[1,0],[1,1],[1,2],[1,3]]],
+    O: [[[1,0],[2,0],[1,1],[2,1]], [[1,0],[2,0],[1,1],[2,1]], [[1,0],[2,0],[1,1],[2,1]], [[1,0],[2,0],[1,1],[2,1]]],
+    T: [[[1,0],[0,1],[1,1],[2,1]], [[1,0],[1,1],[2,1],[1,2]], [[0,1],[1,1],[2,1],[1,2]], [[1,0],[0,1],[1,1],[1,2]]],
+    S: [[[1,0],[2,0],[0,1],[1,1]], [[1,0],[1,1],[2,1],[2,2]], [[1,1],[2,1],[0,2],[1,2]], [[0,0],[0,1],[1,1],[1,2]]],
+    Z: [[[0,0],[1,0],[1,1],[2,1]], [[2,0],[1,1],[2,1],[1,2]], [[0,1],[1,1],[1,2],[2,2]], [[1,0],[0,1],[1,1],[0,2]]],
+    J: [[[0,0],[0,1],[1,1],[2,1]], [[1,0],[2,0],[1,1],[1,2]], [[0,1],[1,1],[2,1],[2,2]], [[1,0],[1,1],[0,2],[1,2]]],
+    L: [[[2,0],[0,1],[1,1],[2,1]], [[1,0],[1,1],[1,2],[2,2]], [[0,1],[1,1],[2,1],[0,2]], [[0,0],[1,0],[1,1],[1,2]]]
+  };
+
+  function shapeCells(kind, rotation) {
+    const s = SHAPE_CELLS[kind];
+    if (!s) return null;
+    return s[((rotation % 4) + 4) % 4];
+  }
+
+  function canPlaceLocal(snap, kind, rotation, x, y, ownerId) {
+    const cells = shapeCells(kind, rotation);
+    if (!cells) return false;
+    const w = snap.board_width;
+    const h = snap.board_height;
+    const locked = snap.locked || [];
+    for (const [dx, dy] of cells) {
+      const cx = x + dx;
+      const cy = y + dy;
+      if (cx < 0 || cx >= w || cy >= h) return false;
+      if (cy >= 0 && locked[cy * w + cx]) return false;
+      for (const other of (snap.active_pieces || [])) {
+        if (other.owner_id === ownerId) continue;
+        for (const oc of (other.cells || [])) {
+          if (oc[0] === cx && oc[1] === cy) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function optimisticInput(action) {
+    if (!latestSnapshot || !myId) return false;
+    const snap = latestSnapshot;
+    const piece = (snap.active_pieces || []).find(p => p.owner_id === myId);
+    if (!piece || !piece.kind) return false;
+    if (piece.rotation === undefined || piece.x === undefined || piece.y === undefined) return false;
+    const kind = piece.kind;
+    let rot = ((piece.rotation % 4) + 4) % 4;
+    let x = piece.x;
+    let y = piece.y;
+    const apply = (nx, ny, nr) => {
+      if (!canPlaceLocal(snap, kind, nr, nx, ny, myId)) return false;
+      piece.x = nx; piece.y = ny; piece.rotation = nr;
+      piece.cells = shapeCells(kind, nr).map(([dx,dy]) => [nx+dx, ny+dy]);
+      return true;
+    };
+    if (action === 'left') return apply(x - 1, y, rot);
+    if (action === 'right') return apply(x + 1, y, rot);
+    if (action === 'soft_drop') return apply(x, y + 1, rot);
+    if (action === 'rotate') {
+      const nr = (rot + 1) % 4;
+      for (const [kx, ky] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1]]) {
+        if (apply(x+kx, y+ky, nr)) return true;
+      }
+      return false;
+    }
+    if (action === 'hard_drop') {
+      let moved = false;
+      while (canPlaceLocal(snap, kind, rot, x, y + 1, myId)) { y += 1; moved = true; }
+      if (moved) {
+        piece.x = x; piece.y = y; piece.rotation = rot;
+        piece.cells = shapeCells(kind, rot).map(([dx,dy]) => [x+dx, y+dy]);
+      }
+      // even if not moved, server will handle hard drop; still return true to render
+      return moved;
+    }
+    return false;
+  }
+
+  // ---------- Connection ----------
+  function wsUrl() {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return proto + '//' + window.location.host + '/ws';
+  }
+
+  function setConnection(status, text) {
+    connectionPill.classList.remove('ok', 'bad');
+    if (status) connectionPill.classList.add(status);
+    connectionText.textContent = text;
+  }
+
+  function connect() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    setConnection('', 'Connecting...');
+    ws = new WebSocket(wsUrl());
+
+    ws.onopen = () => {
+      setConnection('ok', 'Connected');
+      reconnectDelay = 800;
+      // Server auto-joins us. Optionally send hello with a saved name.
+      const saved = localStorage.getItem('frentris_name');
+      if (saved) {
+        send({ type: 'hello', name: saved });
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      handleMessage(msg);
+    };
+
+    ws.onclose = () => {
+      setConnection('bad', 'Disconnected — retrying...');
+      scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      try { ws.close(); } catch {}
+    };
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      reconnectDelay = Math.min(reconnectDelay * 1.5, 5000);
+      connect();
+    }, reconnectDelay);
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  // ---------- Message handling ----------
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'welcome':
+        myId = msg.you.id;
+        myColor = msg.you.color;
+        players = msg.players || [];
+        phase = msg.phase || 'lobby';
+        if (msg.you.name) {
+          nameInput.value = msg.you.name;
+          // Only persist the server-assigned name if we don't already have a saved one.
+          // If we do have a saved one, we send it as hello and will save the confirmed name later.
+          if (!localStorage.getItem('frentris_name')) {
+            localStorage.setItem('frentris_name', msg.you.name);
+          }
+        }
+        youColorSwatch.style.background = myColor;
+        if (colorInput) colorInput.value = myColor;
+
+        // Restore saved color preference
+        const savedColor = localStorage.getItem('frentris_color');
+        if (savedColor && /^#[0-9a-fA-F]{6}$/.test(savedColor)) {
+          myColor = savedColor;
+          youColorSwatch.style.background = savedColor;
+          if (colorInput) colorInput.value = savedColor;
+          send({ type: 'set_color', color: savedColor });
+        } else {
+          // Persist the server-assigned color so it sticks across refreshes
+          localStorage.setItem('frentris_color', myColor);
+        }
+
+        if (msg.game) {
+          latestSnapshot = msg.game;
+          applySnapshot(msg.game);
+        }
+        syncView();
+        renderPlayers();
+        break;
+
+      case 'lobby_update':
+        players = msg.players || players;
+        phase = msg.phase || phase;
+        // if we got a lobby update while in game_over phase locally, respect server
+        if (phase === 'lobby') {
+          latestSnapshot = null;
+          hideOverlay();
+        }
+        syncMyNameFromPlayers();
+        syncView();
+        renderPlayers();
+        break;
+
+      case 'game_start':
+        phase = 'playing';
+        hideOverlay();
+        syncView();
+        renderPlayers();
+        break;
+
+      case 'state':
+        if (msg.snapshot) {
+          latestSnapshot = msg.snapshot;
+          applySnapshot(msg.snapshot);
+        }
+        break;
+
+      case 'game_over':
+        phase = 'game_over';
+        showGameOver(msg.score, msg.lines, msg.level);
+        syncView();
+        renderPlayers();
+        break;
+
+      case 'kicked':
+        setConnection('bad', 'Kicked');
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (ws) {
+          ws.onclose = null;
+          try { ws.close(); } catch {}
+          ws = null;
+        }
+        showKickedNotice(msg.message || 'You were kicked from the lobby.');
+        break;
+
+      case 'error':
+        console.warn('Server error:', msg.message);
+        lobbyHint.textContent = msg.message || 'Something went wrong.';
+        break;
+    }
+  }
+
+  function applySnapshot(snap) {
+    players = snap.players || players;
+    phase = snap.phase || phase;
+    if (snap.you) myId = snap.you;
+    const me = players.find(p => p.id === myId);
+    if (me) {
+      const savedColor = localStorage.getItem('frentris_color');
+      const hasSavedColor = savedColor && /^#[0-9a-fA-F]{6}$/.test(savedColor);
+      const colorToUse = hasSavedColor ? savedColor : (me.color || myColor);
+      myColor = colorToUse;
+      youColorSwatch.style.background = colorToUse;
+      if (colorInput && document.activeElement !== colorInput) {
+        colorInput.value = colorToUse;
+      }
+      if (!hasSavedColor && me.color) {
+        localStorage.setItem('frentris_color', me.color);
+      }
+      // If we have a saved color but server doesn't match yet, tell server.
+      if (hasSavedColor && me.color && me.color.toLowerCase() !== savedColor.toLowerCase()) {
+        send({ type: 'set_color', color: savedColor });
+      }
+      if (document.activeElement !== nameInput) {
+        nameInput.value = me.name;
+      }
+      if (me.name) {
+        localStorage.setItem('frentris_name', me.name);
+      }
+    }
+    syncView();
+    renderPlayers();
+    renderGame(snap);
+  }
+
+  // ---------- View / Lobby ----------
+  function syncMyNameFromPlayers() {
+    const me = players.find(p => p.id === myId);
+    if (me && me.name) {
+      if (document.activeElement !== nameInput) {
+        nameInput.value = me.name;
+      }
+      localStorage.setItem('frentris_name', me.name);
+    }
+  }
+
+  function syncView() {
+    const inGame = (phase === 'playing' || phase === 'game_over');
+    lobbyView.classList.toggle('hidden', inGame);
+    gameView.classList.toggle('hidden', !inGame);
+
+    const me = players.find(p => p.id === myId);
+    if (me) {
+      readyBtn.textContent = me.ready ? "Ready! (click to unready)" : "I'm ready!";
+      readyBtn.classList.toggle('ready', !!me.ready);
+      const savedColor = localStorage.getItem('frentris_color');
+      const hasSavedColor = savedColor && /^#[0-9a-fA-F]{6}$/.test(savedColor);
+      const colorToUse = hasSavedColor ? savedColor : (me.color || myColor);
+      myColor = colorToUse;
+      youColorSwatch.style.background = colorToUse;
+      if (colorInput && document.activeElement !== colorInput) {
+        colorInput.value = colorToUse;
+      }
+      if (hasSavedColor && me.color && me.color.toLowerCase() !== savedColor.toLowerCase()) {
+        send({ type: 'set_color', color: savedColor });
+      }
+    }
+
+    const connected = players.filter(p => p.connected);
+    if (phase === 'lobby') {
+      if (connected.length === 0) {
+        lobbyHint.textContent = 'The game starts when everyone is ready.';
+      } else {
+        const readyCount = connected.filter(p => p.ready).length;
+        lobbyHint.textContent = readyCount + ' of ' + connected.length + ' ready. The game starts when everyone is ready.';
+      }
+    }
+
+    phaseChip.textContent = phase === 'playing' ? 'Playing' : (phase === 'game_over' ? 'Round over' : 'Lobby');
+  }
+
+  function renderPlayers() {
+    const connected = players.filter(p => p.connected);
+    playerCountBadge.textContent = String(connected.length);
+    playerCountBadgeGame.textContent = String(connected.length);
+    waitingNote.style.display = connected.length === 0 ? 'block' : 'none';
+
+    const html = connected.map(p => playerRowHtml(p)).join('');
+    playersList.innerHTML = html;
+    playersListGame.innerHTML = html;
+  }
+
+  function playerRowHtml(p) {
+    const isMe = p.id === myId;
+    const readyClass = p.ready ? 'ready' : '';
+    const readyText = p.ready ? 'Ready' : 'Not ready';
+    const ip = p.ip ? escapeHtml(p.ip) : '';
+    const showKick = phase === 'lobby' && !isMe;
+    return '<li class="player-row">' +
+      '<span class="player-swatch" style="background:' + escapeHtml(p.color) + '"></span>' +
+      '<div class="player-main">' +
+        '<div class="player-name-line">' +
+          '<span class="player-name">' + escapeHtml(p.name) + '</span>' +
+          (isMe ? '<span class="player-you">you</span>' : '') +
+        '</div>' +
+        (ip ? '<div class="player-ip">' + ip + '</div>' : '') +
+      '</div>' +
+      (showKick ? '<button class="btn-kick" data-kick-id="' + escapeHtml(p.id) + '" type="button">Kick</button>' : '') +
+      '<span class="player-status ' + readyClass + '">' + readyText + '</span>' +
+    '</li>';
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // ---------- Game rendering ----------
+  function renderGame(snap) {
+    if (!snap) return;
+    scoreValue.textContent = String(snap.score);
+    linesValue.textContent = String(snap.lines);
+    levelValue.textContent = String(snap.level);
+    boardSubtitle.textContent = 'Shared board · ' + snap.board_width + '×' + snap.board_height + ' · ' + players.filter(p=>p.connected).length + ' player(s)';
+
+    renderBoard(snap);
+    renderPreview(snap);
+  }
+
+  function renderBoard(snap) {
+    const w = snap.board_width;
+    const h = snap.board_height;
+    // Compute cell size to fit nicely
+    const maxW = Math.min(980, window.innerWidth - 420);
+    const maxH = Math.max(360, window.innerHeight - 260);
+    let cell = Math.floor(Math.min(maxW / w, maxH / h, 28));
+    cell = Math.max(14, Math.min(cell, 32));
+
+    const pad = 2;
+    boardCanvas.width = w * cell + pad * 2;
+    boardCanvas.height = h * cell + pad * 2;
+
+    const ctx = boardCtx;
+    ctx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
+
+    const dark = isDarkMode();
+    // Background
+    ctx.fillStyle = dark ? '#2f2c35' : '#fbf8f5';
+    ctx.fillRect(0, 0, boardCanvas.width, boardCanvas.height);
+
+    // Grid
+    ctx.strokeStyle = dark ? '#3f3b46' : '#efe8e1';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= w; x++) {
+      const px = pad + x * cell + 0.5;
+      ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, pad + h * cell); ctx.stroke();
+    }
+    for (let y = 0; y <= h; y++) {
+      const py = pad + y * cell + 0.5;
+      ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(pad + w * cell, py); ctx.stroke();
+    }
+
+    // Locked cells
+    const locked = snap.locked || [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const cellData = locked[y * w + x];
+        if (cellData) {
+          drawCell(ctx, x, y, cell, pad, cellData.color, 1.0, false);
+        }
+      }
+    }
+
+    // Active pieces
+    const active = snap.active_pieces || [];
+    // draw others first, then own piece on top
+    const ordered = active.slice().sort((a, b) => (a.owner_id === myId ? 1 : 0) - (b.owner_id === myId ? 1 : 0));
+    for (const piece of ordered) {
+      const isMe = piece.owner_id === myId;
+      for (const coord of (piece.cells || [])) {
+        const x = coord[0];
+        const y = coord[1];
+        if (y < 0) continue;
+        drawCell(ctx, x, y, cell, pad, piece.color, isMe ? 1.0 : 0.92, isMe);
+      }
+    }
+
+    // Subtle board border
+    ctx.strokeStyle = dark ? '#5a5563' : '#dccfc6';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad, pad, w * cell, h * cell);
+  }
+
+  function drawCell(ctx, x, y, cell, pad, color, alpha, highlight) {
+    const px = pad + x * cell;
+    const py = pad + y * cell;
+    const gap = 2;
+    const size = cell - gap * 2;
+    if (size <= 2) return;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // fill
+    ctx.fillStyle = color;
+    roundRect(ctx, px + gap, py + gap, size, size, Math.max(3, Math.floor(size * 0.22)));
+    ctx.fill();
+
+    // inner highlight for a soft flat look
+    ctx.globalAlpha = alpha * 0.25;
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, px + gap + 2, py + gap + 2, Math.max(2, size - 6), Math.max(2, Math.floor(size * 0.35)), 3);
+    ctx.fill();
+
+    // outline
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.strokeStyle = '#5a4f58';
+    ctx.lineWidth = 1;
+    roundRect(ctx, px + gap + 0.5, py + gap + 0.5, size - 1, size - 1, Math.max(3, Math.floor(size * 0.22)));
+    ctx.stroke();
+
+    if (highlight) {
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      roundRect(ctx, px + gap + 2, py + gap + 2, size - 4, size - 4, Math.max(2, Math.floor(size * 0.18)));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function renderPreview(snap) {
+    const ctx = previewCtx;
+    const W = previewCanvas.width;
+    const H = previewCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const dark = isDarkMode();
+    ctx.fillStyle = dark ? '#35323c' : '#fcf9f7';
+    ctx.fillRect(0, 0, W, H);
+
+    const previews = snap.previews || {};
+    const kind = previews[myId];
+    if (!kind || !SHAPES[kind]) {
+      ctx.fillStyle = '#b8b2bc';
+      ctx.font = '700 14px Nunito, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(phase === 'playing' ? '...' : 'Ready?', W / 2, H / 2);
+      return;
+    }
+
+    const shape = SHAPES[kind];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of shape) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    const sw = maxX - minX + 1;
+    const sh = maxY - minY + 1;
+    const cell = 24;
+    const totalW = sw * cell;
+    const totalH = sh * cell;
+    const ox = Math.floor((W - totalW) / 2) - minX * cell;
+    const oy = Math.floor((H - totalH) / 2) - minY * cell;
+
+    const me = players.find(p => p.id === myId);
+    const color = (me && me.color) || myColor || '#cfc6ec';
+
+    for (const [x, y] of shape) {
+      drawPreviewCell(ctx, ox + x * cell, oy + y * cell, cell, color);
+    }
+  }
+
+  function drawPreviewCell(ctx, px, py, cell, color) {
+    const gap = 2;
+    const size = cell - gap * 2;
+    if (size <= 2) return;
+    ctx.save();
+    ctx.fillStyle = color;
+    roundRect(ctx, px + gap, py + gap, size, size, Math.max(3, Math.floor(size * 0.22)));
+    ctx.fill();
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, px + gap + 2, py + gap + 2, Math.max(2, size - 6), Math.max(2, Math.floor(size * 0.35)), 3);
+    ctx.fill();
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = '#5a4f58';
+    ctx.lineWidth = 1;
+    roundRect(ctx, px + gap + 0.5, py + gap + 0.5, size - 1, size - 1, Math.max(3, Math.floor(size * 0.22)));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------- Overlay ----------
+  function showGameOver(score, lines, level) {
+    overlayEyebrow.textContent = 'Round over';
+    overlayTitle.textContent = 'Game over';
+    overlayMessage.textContent = 'The board filled up! Nice teamwork (or beautiful chaos).';
+    overlayScore.textContent = String(score);
+    overlayLines.textContent = String(lines);
+    overlayLevel.textContent = String(level);
+    gameOverlay.classList.remove('hidden');
+  }
+
+  function hideOverlay() {
+    gameOverlay.classList.add('hidden');
+  }
+
+  function showKickedNotice(message) {
+    kickedMessage.textContent = message || 'You were kicked from the lobby.';
+    kickedNotice.classList.remove('hidden');
+  }
+  function hideKickedNotice() {
+    kickedNotice.classList.add('hidden');
+  }
+
+  // ---------- Inputs ----------
+  function bindUi() {
+    saveNameBtn.addEventListener('click', () => {
+      const name = nameInput.value.trim();
+      if (!name) return;
+      localStorage.setItem('frentris_name', name);
+      send({ type: 'set_name', name });
+    });
+
+    colorInput.addEventListener('input', () => {
+      const color = colorInput.value;
+      myColor = color;
+      youColorSwatch.style.background = color;
+      const me = players.find(p => p.id === myId);
+      if (me) me.color = color;
+      localStorage.setItem('frentris_color', color);
+      send({ type: 'set_color', color });
+      renderPlayers();
+    });
+
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveNameBtn.click();
+        nameInput.blur();
+      }
+    });
+
+    readyBtn.addEventListener('click', () => {
+      const me = players.find(p => p.id === myId);
+      const next = !(me && me.ready);
+      send({ type: 'set_ready', ready: next });
+      // optimistic
+      if (me) { me.ready = next; syncView(); renderPlayers(); }
+    });
+
+    playAgainBtn.addEventListener('click', () => {
+      send({ type: 'play_again' });
+    });
+
+    reconnectBtn.addEventListener('click', () => {
+      hideKickedNotice();
+      reconnectDelay = 800;
+      connect();
+    });
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-kick-id]');
+      if (!btn) return;
+      const targetId = btn.getAttribute('data-kick-id');
+      if (targetId && phase === 'lobby') {
+        send({ type: 'kick', target_id: targetId });
+      }
+    });
+
+    const touchControls = document.getElementById('touchControls');
+    touchControls.addEventListener('pointerdown', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      e.preventDefault();
+      const action = btn.getAttribute('data-action');
+      if (action && phase === 'playing') {
+        send({ type: 'input', action });
+        if (optimisticInput(action)) {
+          renderGame(latestSnapshot);
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (phase !== 'playing') return;
+      // don't capture when typing name
+      const tag = (document.activeElement && document.activeElement.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+        // allow space on button? no, better ignore when focused on input
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      }
+
+      let action = null;
+      if (e.key === 'ArrowLeft') action = 'left';
+      else if (e.key === 'ArrowRight') action = 'right';
+      else if (e.key === 'ArrowUp') action = 'rotate';
+      else if (e.key === 'ArrowDown') action = 'soft_drop';
+      else if (e.key === ' ' || e.code === 'Space') action = 'hard_drop';
+
+      if (action) {
+        e.preventDefault();
+        send({ type: 'input', action });
+        if (optimisticInput(action)) {
+          renderGame(latestSnapshot);
+        }
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (latestSnapshot) renderGame(latestSnapshot);
+    });
+
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const handler = () => { if (latestSnapshot) renderGame(latestSnapshot); else renderPreview({ previews: {} }); };
+      if (mq.addEventListener) mq.addEventListener('change', handler);
+      else if (mq.addListener) mq.addListener(handler);
+    }
+  }
+
+  // ---------- Init ----------
+  function init() {
+    const saved = localStorage.getItem('frentris_name');
+    if (saved) nameInput.value = saved;
+    const savedColor = localStorage.getItem('frentris_color');
+    if (savedColor && /^#[0-9a-fA-F]{6}$/.test(savedColor)) {
+      colorInput.value = savedColor;
+      youColorSwatch.style.background = savedColor;
+      myColor = savedColor;
+    }
+    bindUi();
+    renderPlayers();
+    syncView();
+    connect();
+    // Draw empty preview
+    renderPreview({ previews: {} });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

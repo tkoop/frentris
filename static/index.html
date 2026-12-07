@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Frentris</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=5" />
+</head>
+<body>
+  <div class="page-bg">
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div>
+            <h1>Frentris</h1>
+            <p class="tagline">Tetris, but make it friends.</p>
+          </div>
+        </div>
+        <div class="connection-pill" id="connectionPill">
+          <span class="dot"></span>
+          <span id="connectionText">Connecting...</span>
+        </div>
+      </header>
+
+      <!-- LOBBY VIEW -->
+      <main id="lobbyView" class="view">
+        <section class="card lobby-card">
+          <div class="card-header">
+            <h2>Lobby</h2>
+            <p class="muted">Everyone plays on one big board. Get ready together!</p>
+          </div>
+
+          <div class="lobby-you">
+            <label class="color-field" title="Pick your color">
+              <span>Color</span>
+              <div class="color-input-wrap">
+                <input id="colorInput" type="color" value="#b9ddd1" aria-label="Pick your color" />
+                <div class="you-color" id="youColorSwatch"></div>
+              </div>
+            </label>
+            <label class="field">
+              <span>Your name</span>
+              <input id="nameInput" type="text" maxlength="24" placeholder="Your name" autocomplete="off" />
+            </label>
+            <button id="saveNameBtn" class="btn btn-secondary" type="button">Save name</button>
+          </div>
+
+          <div class="lobby-actions">
+            <button id="readyBtn" class="btn btn-primary" type="button">I'm ready!</button>
+            <p class="muted small" id="lobbyHint">The game starts when everyone is ready.</p>
+          </div>
+          <div id="kickedNotice" class="kicked-notice hidden">
+            <p id="kickedMessage">You were kicked from the lobby.</p>
+            <button id="reconnectBtn" class="btn btn-secondary" type="button">Reconnect</button>
+          </div>
+        </section>
+
+        <section class="card players-card">
+          <div class="card-header row">
+            <h2>Players</h2>
+            <span class="badge" id="playerCountBadge">0</span>
+          </div>
+          <ul id="playersList" class="players-list"></ul>
+          <p class="muted small" id="waitingNote">Waiting for players...</p>
+        </section>
+      </main>
+
+      <!-- GAME VIEW -->
+      <main id="gameView" class="view hidden">
+        <section class="game-layout">
+          <div class="card board-card">
+            <div class="board-topbar">
+              <div>
+                <h2 id="boardTitle">Shared board</h2>
+                <p class="muted small" id="boardSubtitle">All pieces, one board.</p>
+              </div>
+              <div class="phase-chip" id="phaseChip">Playing</div>
+            </div>
+            <div class="board-wrap">
+              <canvas id="boardCanvas" width="300" height="600"></canvas>
+              <div id="gameOverlay" class="overlay hidden">
+                <div class="overlay-card">
+                  <p class="overlay-eyebrow" id="overlayEyebrow">Round over</p>
+                  <h3 id="overlayTitle">Game over</h3>
+                  <p id="overlayMessage" class="muted">The board filled up! Nice teamwork (or chaos).</p>
+                  <div class="overlay-stats">
+                    <div class="stat"><span class="stat-label">Score</span><span class="stat-value" id="overlayScore">0</span></div>
+                    <div class="stat"><span class="stat-label">Lines</span><span class="stat-value" id="overlayLines">0</span></div>
+                    <div class="stat"><span class="stat-label">Level</span><span class="stat-value" id="overlayLevel">1</span></div>
+                  </div>
+                  <button id="playAgainBtn" class="btn btn-primary" type="button">Back to lobby</button>
+                </div>
+              </div>
+            </div>
+            <div class="touch-controls" id="touchControls" aria-label="Touch controls">
+              <div class="touch-row">
+                <button type="button" class="touch-btn" data-action="left" aria-label="Left">←</button>
+                <button type="button" class="touch-btn" data-action="rotate" aria-label="Rotate">↻</button>
+                <button type="button" class="touch-btn" data-action="right" aria-label="Right">→</button>
+              </div>
+              <div class="touch-row">
+                <button type="button" class="touch-btn touch-btn-wide" data-action="soft_drop" aria-label="Soft drop">Soft ↓</button>
+                <button type="button" class="touch-btn touch-btn-wide" data-action="hard_drop" aria-label="Hard drop">Drop ⤓</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="side-panel">
+            <section class="card stats-card">
+              <h3>Shared score</h3>
+              <div class="stats-grid">
+                <div class="stat"><span class="stat-label">Score</span><span class="stat-value" id="scoreValue">0</span></div>
+                <div class="stat"><span class="stat-label">Lines</span><span class="stat-value" id="linesValue">0</span></div>
+                <div class="stat"><span class="stat-label">Level</span><span class="stat-value" id="levelValue">1</span></div>
+              </div>
+            </section>
+
+            <section class="card preview-card">
+              <h3>Your next piece</h3>
+              <div class="preview-wrap">
+                <canvas id="previewCanvas" width="120" height="120"></canvas>
+              </div>
+              <p class="muted small" id="previewHint">You're up next.</p>
+            </section>
+
+            <section class="card players-card compact">
+              <div class="card-header row">
+                <h3>Players</h3>
+                <span class="badge" id="playerCountBadgeGame">0</span>
+              </div>
+              <ul id="playersListGame" class="players-list"></ul>
+            </section>
+
+            <section class="card controls-card">
+              <h3>Controls</h3>
+              <ul class="controls-list">
+                <li><span class="key">←</span><span class="key">→</span> Move</li>
+                <li><span class="key">↑</span> Rotate</li>
+                <li><span class="key">↓</span> Soft drop</li>
+                <li><span class="key key-wide">Space</span> Hard drop</li>
+              </ul>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <p>Made for friendly chaos. <span class="muted">One lobby, one board, many blocks.</span></p>
+      </footer>
+    </div>
+  </div>
+
+  <script src="/app.js?v=5"></script>
+</body>
+</html>
