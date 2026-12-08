@@ -11,6 +11,7 @@ pub enum Command {
         conn_id: String,
         name: Option<String>,
         ip: String,
+        requested_id: Option<String>,
         reply: mpsc::UnboundedSender<ServerMsg>,
     },
     Disconnect {
@@ -212,45 +213,52 @@ fn handle_command(
     _tick_interval: &mut tokio::time::Interval,
 ) {
     match cmd {
-        Command::Join { conn_id, name, ip, reply } => {
+        Command::Join { conn_id, name, ip, requested_id, reply } => {
             let ip = ip.trim().to_string();
             if ip.is_empty() {
                 let _ = reply.send(ServerMsg::Error { message: "Could not determine your IP address.".to_string() });
                 return;
             }
+            // Prefer stable client-provided player_id (stored in localStorage) so refresh reconnects same person,
+            // while multiple different people from same IP are allowed.
+            let stable_id = requested_id
+                .unwrap_or_else(|| conn_id.clone())
+                .trim()
+                .chars()
+                .take(64)
+                .collect::<String>();
+            let conn_id = if stable_id.is_empty() { conn_id } else { stable_id };
 
-            // If someone connects from the same IP as an existing connected player,
-            // treat it as the same person reconnecting.
-            let old_same_ip: Vec<Player> = state.players.iter()
-                .filter(|p| p.connected && p.ip == ip && p.id != conn_id)
+            // Reconnect: if same player_id already exists, replace that session.
+            let old_same_player: Vec<Player> = state.players.iter()
+                .filter(|p| p.connected && p.id == conn_id)
                 .cloned()
                 .collect();
-            for old in &old_same_ip {
+            for old in &old_same_player {
                 state.conns.remove(&old.id);
                 if let Some(p) = state.players.iter_mut().find(|p| p.id == old.id) {
                     p.connected = false;
-                    p.ready = false;
                 }
                 if state.game.phase == Phase::Playing {
                     state.game.remove_player_piece(&old.id);
                 }
             }
-            // Remove disconnected players (including any we just marked)
+            // Remove disconnected players
             state.players.retain(|p| p.connected);
             if state.game.phase == Phase::Playing && state.game.active_pieces.is_empty() {
                 let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
+                    score: state.game.score,
+                    lines: state.game.lines,
+                    level: state.game.level,
+                    scores: state.game.scores.clone(),
+                    killer_id: state.game.killer_id.clone(),
+                });
                 state.game.reset_to_lobby();
                 state.reset_players_ready();
             }
 
-            // Prefer saved name sent by client; otherwise reuse previous name for this IP; otherwise random.
-            let previous = old_same_ip.first();
+            // Prefer saved name sent by client; otherwise reuse previous name for this player; otherwise random.
+            let previous = old_same_player.first();
             let desired = name
                 .filter(|n| !n.trim().is_empty())
                 .or_else(|| previous.map(|p| p.name.clone()))
@@ -262,6 +270,7 @@ fn handle_command(
                 desired
             };
             let color = previous.map(|p| p.color.clone()).unwrap_or_else(|| state.make_unique_color());
+            let watching = previous.map(|p| p.watching).unwrap_or(false);
 
             let player = Player {
                 id: conn_id.clone(),
@@ -269,7 +278,7 @@ fn handle_command(
                 color: color.clone(),
                 ip: ip.clone(),
                 ready: false,
-                watching: false,
+                watching,
                 connected: true,
             };
             // remove any stale entry with same id (shouldn't happen)

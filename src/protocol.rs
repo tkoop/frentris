@@ -31,7 +31,7 @@ pub struct ActivePieceView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
-    Hello { name: Option<String> },
+    Hello { name: Option<String>, player_id: Option<String> },
     SetName { name: String },
     SetColor { color: String },
     SetReady { ready: bool },

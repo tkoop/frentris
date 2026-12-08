@@ -199,6 +199,15 @@
     connectionText.textContent = text;
   }
 
+  function getOrCreatePlayerId() {
+    let id = localStorage.getItem('frentris_player_id');
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID() : ('p_' + Math.random().toString(16).slice(2) + Date.now().toString(16)));
+      localStorage.setItem('frentris_player_id', id);
+    }
+    return id;
+  }
+
   function connect() {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     setConnection('', 'Connecting...');
@@ -207,11 +216,10 @@
     ws.onopen = () => {
       setConnection('ok', 'Connected');
       reconnectDelay = 800;
-      // Server auto-joins us. Optionally send hello with a saved name.
+      hideKickedNotice();
       const saved = localStorage.getItem('frentris_name');
-      if (saved) {
-        send({ type: 'hello', name: saved });
-      }
+      const playerId = getOrCreatePlayerId();
+      send({ type: 'hello', name: saved || undefined, player_id: playerId });
     };
 
     ws.onmessage = (ev) => {
