@@ -8,6 +8,7 @@ use rand::Rng;
 pub enum Phase {
     Lobby,
     Playing,
+    Ending,
     GameOver,
 }
 
@@ -16,6 +17,7 @@ impl Phase {
         match self {
             Phase::Lobby => "lobby",
             Phase::Playing => "playing",
+            Phase::Ending => "ending",
             Phase::GameOver => "game_over",
         }
     }
@@ -80,6 +82,7 @@ pub struct Bubble {
     pub kind: BubbleKind,
     pub x: i32,
     pub y: i32,
+    pub expires_at: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +110,7 @@ pub struct Game {
     pub tick_count: u64,
     pub next_bubble_tick: u64,
     pub hidden_respawn: Vec<(String, u64)>, // (player_id, tick_count_when)
+    pub ending_ticks: u8,
 }
 
 impl Game {
@@ -127,6 +131,7 @@ impl Game {
             tick_count: 0,
             next_bubble_tick: 8,
             hidden_respawn: Vec::new(),
+            ending_ticks: 0,
         }
     }
 
@@ -146,6 +151,7 @@ impl Game {
         self.tick_count = 0;
         self.next_bubble_tick = 8;
         self.hidden_respawn.clear();
+        self.ending_ticks = 0;
     }
 
     pub fn start(&mut self, players: &[Player]) -> Result<(), String> {
@@ -355,11 +361,21 @@ impl Game {
     }
 
     pub fn tick(&mut self, players: &[Player]) -> (bool, Vec<BubbleHit>) {
+        if self.phase == Phase::Ending {
+            self.tick_count += 1;
+            if self.ending_ticks > 0 { self.ending_ticks -= 1; }
+            if self.ending_ticks == 0 {
+                self.phase = Phase::GameOver;
+            }
+            return (true, Vec::new());
+        }
         if self.phase != Phase::Playing {
             return (false, Vec::new());
         }
         self.tick_count += 1;
         self.process_hidden_respawns(players);
+        // expire bubbles
+        self.bubbles.retain(|b| b.expires_at > self.tick_count);
         self.maybe_spawn_bubble();
         let mut ids: Vec<String> = self.active_pieces.keys().cloned().collect();
         ids.sort_by(|a, b| {
@@ -392,7 +408,7 @@ impl Game {
                 if !c { break; }
             }
         }
-        (changed || !hits.is_empty() || !self.bubbles.is_empty(), hits)
+        (changed || !hits.is_empty(), hits)
     }
 
     fn apply_game_over_penalty(&mut self) {
@@ -408,12 +424,13 @@ impl Game {
     }
 
     fn trigger_game_over(&mut self, killer_id: &str) {
-        if self.phase == Phase::GameOver {
+        if self.phase == Phase::GameOver || self.phase == Phase::Ending {
             return;
         }
         self.killer_id = Some(killer_id.to_string());
-        self.phase = Phase::GameOver;
         self.apply_game_over_penalty();
+        self.phase = Phase::Ending;
+        self.ending_ticks = 6; // short eye-candy delay before game over screen
     }
 
     fn lock_and_spawn(&mut self, player_id: &str, players: &[Player]) {
@@ -580,7 +597,7 @@ impl Game {
         let mut rng = rand::thread_rng();
         for _ in 0..60 {
             let x = rng.gen_range(0..self.board.width);
-            let y = rng.gen_range(0..self.board.height);
+            let y = rng.gen_range(1..self.board.height); // never on top row
             if self.board.get(x, y).is_some() { continue; }
             if self.bubbles.iter().any(|b| b.x == x && b.y == y) { continue; }
             if self.active_pieces.values().any(|p| p.hidden_ticks == 0 && p.cells().iter().any(|(cx,cy)| *cx==x && *cy==y)) { continue; }
@@ -592,16 +609,17 @@ impl Game {
     pub fn maybe_spawn_bubble(&mut self) {
         if self.phase != Phase::Playing { return; }
         if self.tick_count < self.next_bubble_tick { return; }
-        if self.bubbles.len() >= 6 { self.next_bubble_tick = self.tick_count + 6; return; }
+        if self.bubbles.len() >= 5 { self.next_bubble_tick = self.tick_count + 6; return; }
         if let Some((x,y)) = self.random_empty_cell() {
             let mut rng = rand::thread_rng();
             let all = BubbleKind::all();
             let kind = all[rng.gen_range(0..all.len())];
             let id = format!("b{:x}{:x}", self.tick_count, rng.gen::<u32>());
-            self.bubbles.push(Bubble { id, kind, x, y });
+            let expires_at = self.tick_count + rng.gen_range(10..22); // random lifetime
+            self.bubbles.push(Bubble { id, kind, x, y, expires_at });
         }
         let mut rng = rand::thread_rng();
-        self.next_bubble_tick = self.tick_count + rng.gen_range(6..14);
+        self.next_bubble_tick = self.tick_count + rng.gen_range(8..16);
     }
 
     pub fn take_bubble_hits(&mut self) -> Vec<BubbleHit> {

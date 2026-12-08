@@ -18,6 +18,7 @@
   let pendingRoomJoin = null;
   let bubbles = [];
   let bubbleFlash = null; // {kind, t}
+  let endingAnimStart = 0;
 
   // ---------- Elements ----------
   const homeView = document.getElementById('homeView');
@@ -479,9 +480,14 @@
   }
 
   function applySnapshot(snap) {
+    const prev = phase;
     players = snap.players || players;
     phase = snap.phase || phase;
     bubbles = snap.bubbles || [];
+    if (phase === 'ending' && prev !== 'ending') {
+      endingAnimStart = Date.now();
+    }
+    if (phase !== 'ending') { /* keep endingAnimStart until reset */ }
     if (snap.you) myId = snap.you;
     const me = players.find(p => p.id === myId);
     if (me) {
@@ -535,7 +541,7 @@
 
   function syncView() {
     const inRoom = !!currentRoom;
-    const inGame = inRoom && (phase === 'playing' || phase === 'game_over');
+    const inGame = inRoom && (phase === 'playing' || phase === 'game_over' || phase === 'ending');
     homeView.classList.toggle('hidden', inRoom);
     lobbyView.classList.toggle('hidden', !inRoom || inGame);
     gameView.classList.toggle('hidden', !inGame);
@@ -573,7 +579,7 @@
       }
     }
 
-    phaseChip.textContent = phase === 'playing' ? 'Playing' : (phase === 'game_over' ? 'Round over' : 'Lobby');
+    phaseChip.textContent = phase === 'playing' ? 'Playing' : (phase === 'ending' ? 'Game over...' : (phase === 'game_over' ? 'Round over' : 'Lobby'));
   }
 
   function renderPlayers() {
@@ -648,6 +654,15 @@
     ctx.clearRect(0, 0, boardCanvas.width, boardCanvas.height);
 
     const dark = isDarkMode();
+    const ending = (phase === 'ending');
+    const endT = ending ? ((Date.now() - endingAnimStart) / 1000) : 0;
+    const shake = ending ? Math.min(6, 2 + endT * 2) : 0;
+    const sx = ending ? (Math.sin(Date.now() / 40) * shake) : 0;
+    const sy = ending ? (Math.cos(Date.now() / 55) * shake) : 0;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
     // Background
     ctx.fillStyle = dark ? '#2f2c35' : '#fbf8f5';
     ctx.fillRect(0, 0, boardCanvas.width, boardCanvas.height);
@@ -666,11 +681,18 @@
 
     // Locked cells
     const locked = snap.locked || [];
+    const rainbow = ['#f2c6b3','#b9ddd1','#cfc6ec','#f3dfb8','#f2a6a6','#a8d8ea','#b8e0a8','#ffd59e'];
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const cellData = locked[y * w + x];
         if (cellData) {
-          drawCell(ctx, x, y, cell, pad, cellData.color, 1.0, false);
+          let color = cellData.color;
+          if (ending) {
+            const idx = Math.floor((x * 7 + y * 13 + Math.floor(Date.now()/80)) % rainbow.length);
+            color = rainbow[(idx + rainbow.length) % rainbow.length];
+          }
+          const dropY = ending ? Math.min(cell * 0.6, endT * 18 * ((y % 3) * 0.15 + 0.2)) : 0;
+          drawCell(ctx, x, y, cell, pad, color, 1.0, false, 0, dropY);
         }
       }
     }
@@ -719,6 +741,12 @@
     ctx.strokeStyle = dark ? '#5a5563' : '#dccfc6';
     ctx.lineWidth = 2;
     ctx.strokeRect(pad, pad, w * cell, h * cell);
+
+    if (ending) {
+      ctx.fillStyle = dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.10)';
+      ctx.fillRect(pad, pad, w * cell, h * cell);
+    }
+    ctx.restore();
   }
 
   function drawBubbles(ctx, list, cell, pad) {
@@ -757,9 +785,9 @@
     }
   }
 
-  function drawCell(ctx, x, y, cell, pad, color, alpha, highlight) {
-    const px = pad + x * cell;
-    const py = pad + y * cell;
+  function drawCell(ctx, x, y, cell, pad, color, alpha, highlight, ox=0, oy=0) {
+    const px = pad + x * cell + ox;
+    const py = pad + y * cell + oy;
     const gap = 2;
     const size = cell - gap * 2;
     if (size <= 2) return;
@@ -1143,7 +1171,7 @@
   let animReq = null;
   function animLoop() {
     animReq = requestAnimationFrame(animLoop);
-    if (phase === 'playing' && latestSnapshot && (bubbles && bubbles.length)) {
+    if (latestSnapshot && ((phase === 'playing' && bubbles && bubbles.length) || phase === 'ending')) {
       renderBoard(latestSnapshot);
     }
   }

@@ -497,16 +497,17 @@ h1 {
 }
 
 .overlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background: rgba(58, 50, 46, 0.42);
-  backdrop-filter: blur(6px) saturate(0.8);
-  -webkit-backdrop-filter: blur(6px) saturate(0.8);
+  background: rgba(58, 50, 46, 0.5);
+  backdrop-filter: blur(8px) saturate(0.75);
+  -webkit-backdrop-filter: blur(8px) saturate(0.75);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  border-radius: 14px;
+  border-radius: 0;
+  z-index: 1000;
 }
 .overlay-card {
   background: rgba(255, 252, 249, 0.98);
