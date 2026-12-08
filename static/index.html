@@ -30,9 +30,17 @@
 
       <!-- HOME VIEW -->
       <main id="homeView" class="view">
+        <section class="card players-card">
+          <div class="card-header row">
+            <h2>Available rooms</h2>
+            <span class="badge" id="roomCountBadge">0</span>
+          </div>
+          <ul id="roomsList" class="players-list"></ul>
+          <p class="muted small" id="noRoomsNote">No rooms yet. Create one!</p>
+        </section>
         <section class="card lobby-card">
           <div class="card-header">
-            <h2>Rooms</h2>
+            <h2>Create a room</h2>
             <p class="muted">Pick a room to join, or create a new one.</p>
           </div>
           <div class="create-room">
@@ -51,14 +59,6 @@
             <button id="createRoomBtn" class="btn btn-primary" type="button">Create room</button>
           </div>
           <p class="muted small" id="homeError"></p>
-        </section>
-        <section class="card players-card">
-          <div class="card-header row">
-            <h2>Available rooms</h2>
-            <span class="badge" id="roomCountBadge">0</span>
-          </div>
-          <ul id="roomsList" class="players-list"></ul>
-          <p class="muted small" id="noRoomsNote">No rooms yet. Create one!</p>
         </section>
       </main>
 
