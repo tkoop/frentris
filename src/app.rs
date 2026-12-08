@@ -305,14 +305,16 @@ pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>) {
     tokio::spawn(async move {
         let persist_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("data").join("rooms.json");
         let mut state = ServerState::new(persist_path);
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(800));
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(120));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut cleanup = tokio::time::interval(std::time::Duration::from_secs(60));
         cleanup.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_normal: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
+        let mut last_fast: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
         loop {
             tokio::select! {
                 _ = tick.tick() => {
-                    handle_tick(&mut state);
+                    handle_tick(&mut state, &mut last_normal, &mut last_fast);
                 }
                 _ = cleanup.tick() => {
                     state.cleanup_rooms();
@@ -327,42 +329,94 @@ pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>) {
     });
 }
 
-fn handle_tick(state: &mut ServerState) {
+fn handle_tick(state: &mut ServerState, last_normal: &mut std::collections::HashMap<String, std::time::Instant>, last_fast: &mut std::collections::HashMap<String, std::time::Instant>) {
+    let now = std::time::Instant::now();
     let room_names: Vec<String> = state.rooms.keys().cloned().collect();
     for room_name in room_names {
-        let mut game_over_msg: Option<ServerMsg> = None;
-        let mut changed = false;
-        let mut bubble_hits: Vec<crate::game::BubbleHit> = Vec::new();
-        if let Some(room) = state.rooms.get_mut(&room_name) {
-            if room.game.phase == Phase::Playing {
-                let (c, hits) = room.game.tick(&room.players);
-                changed = c;
-                bubble_hits = hits;
-                if room.game.phase == Phase::GameOver {
-                    record_recent_scores(room);
-                    game_over_msg = Some(ServerMsg::GameOver {
-                        score: room.game.score,
-                        lines: room.game.lines,
-                        level: room.game.level,
-                        scores: room.game.scores.clone(),
-                        killer_id: room.game.killer_id.clone(),
-                    });
-                    room.players.iter_mut().for_each(|p| p.ready = false);
+        let (is_playing, interval_ms, has_fast) = if let Some(room) = state.rooms.get(&room_name) {
+            (room.game.phase == Phase::Playing || room.game.phase == Phase::Ending, room.game.tick_interval_ms(), room.game.has_fast_pieces())
+        } else { continue; };
+        if !is_playing { continue; }
+
+        // Normal tick on room's interval
+        let do_normal = match last_normal.get(&room_name) {
+            Some(t) => now.duration_since(*t).as_millis() as u64 >= interval_ms,
+            None => true,
+        };
+        if do_normal {
+            last_normal.insert(room_name.clone(), now);
+            let mut game_over_msg: Option<ServerMsg> = None;
+            let mut changed = false;
+            let mut bubble_hits: Vec<crate::game::BubbleHit> = Vec::new();
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase == Phase::Playing || room.game.phase == Phase::Ending {
+                    let (c, hits) = room.game.tick(&room.players);
+                    changed = c;
+                    bubble_hits = hits;
+                    if room.game.phase == Phase::GameOver {
+                        record_recent_scores(room);
+                        game_over_msg = Some(ServerMsg::GameOver {
+                            score: room.game.score,
+                            lines: room.game.lines,
+                            level: room.game.level,
+                            scores: room.game.scores.clone(),
+                            killer_id: room.game.killer_id.clone(),
+                        });
+                        room.players.iter_mut().for_each(|p| p.ready = false);
+                    }
+                }
+            }
+            for hit in bubble_hits {
+                state.send_room(&room_name, &ServerMsg::BubbleHit { kind: hit.kind.as_str().to_string(), by: hit.by, x: hit.x, y: hit.y });
+            }
+            if let Some(msg) = game_over_msg {
+                state.send_room(&room_name, &msg);
+                state.broadcast_lobby(&room_name);
+            } else if changed {
+                state.broadcast_state(&room_name);
+            }
+        }
+
+        // Fast extra gravity ticks (smooth fast effect)
+        let has_fast = state.rooms.get(&room_name).map(|r| r.game.has_fast_pieces()).unwrap_or(false);
+        if has_fast {
+            let do_fast = match last_fast.get(&room_name) {
+                Some(t) => now.duration_since(*t).as_millis() >= 150,
+                None => true,
+            };
+            if do_fast {
+                last_fast.insert(room_name.clone(), now);
+                let mut game_over_msg: Option<ServerMsg> = None;
+                let mut changed = false;
+                let mut bubble_hits: Vec<crate::game::BubbleHit> = Vec::new();
+                if let Some(room) = state.rooms.get_mut(&room_name) {
+                    if room.game.phase == Phase::Playing {
+                        let (c, hits) = room.game.tick_fast(&room.players);
+                        changed = c;
+                        bubble_hits = hits;
+                        if room.game.phase == Phase::GameOver {
+                            record_recent_scores(room);
+                            game_over_msg = Some(ServerMsg::GameOver {
+                                score: room.game.score, lines: room.game.lines, level: room.game.level,
+                                scores: room.game.scores.clone(), killer_id: room.game.killer_id.clone(),
+                            });
+                            room.players.iter_mut().for_each(|p| p.ready = false);
+                        }
+                    }
+                }
+                for hit in bubble_hits {
+                    state.send_room(&room_name, &ServerMsg::BubbleHit { kind: hit.kind.as_str().to_string(), by: hit.by, x: hit.x, y: hit.y });
+                }
+                if let Some(msg) = game_over_msg {
+                    state.send_room(&room_name, &msg);
+                    state.broadcast_lobby(&room_name);
+                } else if changed {
+                    state.broadcast_state(&room_name);
                 }
             }
         }
-        for hit in bubble_hits {
-            state.send_room(&room_name, &ServerMsg::BubbleHit { kind: hit.kind.as_str().to_string(), by: hit.by, x: hit.x, y: hit.y });
-        }
-        if let Some(msg) = game_over_msg {
-            state.send_room(&room_name, &msg);
-            state.broadcast_lobby(&room_name); // phase is game_over; clients show overlay
-        } else if changed {
-            state.broadcast_state(&room_name);
-        }
     }
 }
-
 
 fn handle_command(cmd: Command, state: &mut ServerState) {
     match cmd {

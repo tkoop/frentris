@@ -394,21 +394,41 @@ impl Game {
                 // fall only every 5 ticks
                 if self.tick_count % 5 != 0 { continue; }
             }
-            let drops = if fast > 0 { 5 } else { 1 };
             if fast > 0 { if let Some(p) = self.active_pieces.get_mut(&id) { p.fast_left = p.fast_left.saturating_sub(1); } }
-            for _ in 0..drops {
+            // normal tick: 1 drop (fast pieces get extra smooth drops via tick_fast)
+            {
                 if self.phase != Phase::Playing { break; }
-                if !self.active_pieces.contains_key(&id) { break; }
+                if !self.active_pieces.contains_key(&id) { continue; }
                 let (c,h) = self.try_gravity_one(&id, players);
                 if c { changed = true; }
                 hits.extend(h);
-                // if locked/spawned, stop extra drops
-                if !self.active_pieces.contains_key(&id) { break; }
-                // if couldn't move down (blocked by active) break
-                if !c { break; }
             }
         }
         (changed || !hits.is_empty(), hits)
+    }
+
+    pub fn has_fast_pieces(&self) -> bool {
+        self.phase == Phase::Playing && self.active_pieces.values().any(|p| p.fast_left > 0 && p.hidden_ticks == 0)
+    }
+
+    pub fn tick_fast(&mut self, players: &[Player]) -> (bool, Vec<BubbleHit>) {
+        if self.phase != Phase::Playing { return (false, Vec::new()); }
+        let mut ids: Vec<String> = self.active_pieces.iter().filter(|(_,p)| p.fast_left > 0 && p.hidden_ticks == 0).map(|(id,_)| id.clone()).collect();
+        ids.sort_by(|a, b| {
+            let ya = self.active_pieces.get(a).map(|p| p.y).unwrap_or(0);
+            let yb = self.active_pieces.get(b).map(|p| p.y).unwrap_or(0);
+            yb.cmp(&ya).then(a.cmp(b))
+        });
+        let mut changed = false;
+        let mut hits = Vec::new();
+        for id in ids {
+            if self.phase != Phase::Playing { break; }
+            if !self.active_pieces.contains_key(&id) { continue; }
+            let (c,h) = self.try_gravity_one(&id, players);
+            if c { changed = true; }
+            hits.extend(h);
+        }
+        (changed, hits)
     }
 
     fn apply_game_over_penalty(&mut self) {
