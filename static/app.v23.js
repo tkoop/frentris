@@ -27,7 +27,6 @@
   const roomPasswordInput = document.getElementById('roomPasswordInput');
   const createRoomBtn = document.getElementById('createRoomBtn');
   const roomsListEl = document.getElementById('roomsList');
-  const roomCountBadge = document.getElementById('roomCountBadge');
   const noRoomsNote = document.getElementById('noRoomsNote');
   const homeError = document.getElementById('homeError');
   const lobbyRoomName = document.getElementById('lobbyRoomName');
@@ -291,7 +290,6 @@
   function showHomeError(msg) { homeError.textContent = msg || ''; }
 
   function renderRooms() {
-    roomCountBadge.textContent = String(rooms.length);
     noRoomsNote.style.display = rooms.length ? 'none' : 'block';
     roomsListEl.innerHTML = rooms.map(r => {
       const lock = r.has_password ? '<span class="room-lock">🔒 Password protected</span>' : '<span class="room-lock muted">Open room</span>';
