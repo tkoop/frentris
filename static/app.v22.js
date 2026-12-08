@@ -294,13 +294,13 @@
     roomCountBadge.textContent = String(rooms.length);
     noRoomsNote.style.display = rooms.length ? 'none' : 'block';
     roomsListEl.innerHTML = rooms.map(r => {
-      const lock = r.has_password ? '<span class="room-lock">🔒</span>' : '<span class="room-lock muted">Public</span>';
-      return '<li class="player-row room-row" data-room="' + escapeHtml(r.name) + '">' +
+      const lock = r.has_password ? '<span class="room-lock">🔒 Password protected</span>' : '<span class="room-lock muted">Open room</span>';
+      return '<li class="player-row room-row room-row-btn" role="button" tabindex="0" data-join-room="' + escapeHtml(r.name) + '" data-has-password="' + (r.has_password ? '1' : '0') + '">' +
         '<div class="player-main">' +
-          '<div class="player-name-line"><span class="player-name">' + escapeHtml(r.name) + '</span>' + lock + '</div>' +
-          '<div class="player-ip">' + r.player_count + ' player' + (r.player_count === 1 ? '' : 's') + '</div>' +
+          '<div class="player-name-line"><span class="player-name">' + escapeHtml(r.name) + '</span></div>' +
+          '<div class="player-ip">' + r.player_count + ' player' + (r.player_count === 1 ? '' : 's') + ' · ' + lock + '</div>' +
         '</div>' +
-        '<button class="btn btn-secondary btn-join-room" type="button" data-join-room="' + escapeHtml(r.name) + '" data-has-password="' + (r.has_password ? '1' : '0') + '">Join</button>' +
+        '<span class="room-join-cta">Join →</span>' +
       '</li>';
     }).join('');
   }
@@ -919,8 +919,8 @@
       renderPlayers();
     });
 
-    roomsListEl.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-join-room]');
+    function handleJoinRoomTarget(target) {
+      const btn = target.closest('[data-join-room]');
       if (!btn) return;
       const name = btn.getAttribute('data-join-room');
       const needsPw = btn.getAttribute('data-has-password') === '1';
@@ -931,6 +931,14 @@
       }
       showHomeError('');
       requestJoinRoom(name, pw, true);
+    }
+    roomsListEl.addEventListener('click', (e) => { handleJoinRoomTarget(e.target); });
+    roomsListEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target.closest('[data-join-room]');
+      if (!row) return;
+      e.preventDefault();
+      handleJoinRoomTarget(row);
     });
 
     saveNameBtn.addEventListener('click', () => {

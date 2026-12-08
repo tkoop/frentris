@@ -412,8 +412,12 @@ h1 {
 .check-field { display:flex; align-items:center; gap:10px; padding: 10px 4px; min-height:44px; font-weight:600; color:#6f6877; }
 .check-field input[type="checkbox"] { width:18px; height:18px; accent-color:#d7c7be; cursor:pointer; }
 .room-row { align-items:center; }
-.room-lock { font-size: 0.8rem; margin-left:8px; color:#8b8594; }
-.btn-join-room { padding: 8px 14px; font-size:0.9rem; }
+.room-row-btn { cursor:pointer; transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease; border:1px solid transparent; }
+.room-row-btn:hover { background:#f3ede8; border-color:#eadfd7; transform: translateY(-1px); }
+.room-row-btn:focus-visible { outline: 2px solid #d7c7be; outline-offset: 2px; }
+.room-lock { font-size: 0.82rem; margin-left:0; color:#8b8594; }
+.room-join-cta { margin-left:auto; font-weight:700; color:#6d6273; background:#efe8e2; padding:10px 14px; border-radius:12px; white-space:nowrap; }
+.room-row-btn:hover .room-join-cta { background:#e7ddd6; }
 #homeError { min-height: 1.2em; color:#b35c5c; margin-top:10px; }
 #lobbyRoomName { word-break: break-word; }
 .btn-secondary.active-watch {
@@ -775,4 +779,7 @@ h1 {
   .killer-tag { color: #e7bcbc; }
   .killer-note { color: #e0bcbc; }
   .color-edit-icon { background: #3a3741; border-color: #4d4956; color: #ddd7e5; }
+  .room-row-btn:hover { background:#3a3741; border-color:#4d4956; }
+  .room-join-cta { color:#ddd7e5; background:#3a3741; }
+  .room-row-btn:hover .room-join-cta { background:#45414d; }
 }
