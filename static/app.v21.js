@@ -22,6 +22,8 @@
   const lobbyView = document.getElementById('lobbyView');
   const gameView = document.getElementById('gameView');
   const roomNameInput = document.getElementById('roomNameInput');
+  const roomPasswordToggle = document.getElementById('roomPasswordToggle');
+  const roomPasswordField = document.getElementById('roomPasswordField');
   const roomPasswordInput = document.getElementById('roomPasswordInput');
   const createRoomBtn = document.getElementById('createRoomBtn');
   const roomsListEl = document.getElementById('roomsList');
@@ -879,11 +881,20 @@
 
   // ---------- Inputs ----------
   function bindUi() {
+    roomPasswordToggle.addEventListener('change', () => {
+      const on = !!roomPasswordToggle.checked;
+      roomPasswordField.classList.toggle('hidden', !on);
+      if (!on) roomPasswordInput.value = '';
+      if (on) roomPasswordInput.focus();
+    });
+
     createRoomBtn.addEventListener('click', () => {
       const name = (roomNameInput.value || '').trim();
-      const password = (roomPasswordInput.value || '').trim();
+      const usePw = !!roomPasswordToggle.checked;
+      const password = usePw ? (roomPasswordInput.value || '').trim() : '';
       if (!name) { showHomeError('Room name is required.'); return; }
       if (name.length > 64) { showHomeError('Room name is too long.'); return; }
+      if (usePw && !password) { showHomeError('Please enter a password, or turn off password protection.'); return; }
       showHomeError('');
       if (password) saveRoomPassword(name, password);
       send({ type: 'create_room', name, password: password || null });

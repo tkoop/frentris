@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.v20.css" />
+  <link rel="stylesheet" href="/styles.v21.css" />
 </head>
 <body>
   <div class="page-bg">
@@ -40,9 +40,13 @@
               <span>Room name</span>
               <input id="roomNameInput" type="text" maxlength="64" placeholder="Room name" autocomplete="off" />
             </label>
-            <label class="field">
-              <span>Password (optional)</span>
-              <input id="roomPasswordInput" type="password" maxlength="64" placeholder="Leave blank for no password" autocomplete="off" />
+            <label class="check-field">
+              <input id="roomPasswordToggle" type="checkbox" />
+              <span>Password protect</span>
+            </label>
+            <label class="field hidden" id="roomPasswordField">
+              <span>Password</span>
+              <input id="roomPasswordInput" type="password" maxlength="64" placeholder="Room password" autocomplete="off" />
             </label>
             <button id="createRoomBtn" class="btn btn-primary" type="button">Create room</button>
           </div>
@@ -201,6 +205,6 @@
     </div>
   </div>
 
-  <script src="/app.v20.js"></script>
+  <script src="/app.v21.js"></script>
 </body>
 </html>
