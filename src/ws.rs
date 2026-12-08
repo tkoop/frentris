@@ -91,6 +91,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, ip: String) {
                 ClientMsg::JoinRoom { name, password } => Some(Command::JoinRoom {
                     conn_id: conn_id_for_read.clone(), name, password,
                 }),
+                ClientMsg::DeleteRoom { name } => Some(Command::DeleteRoom { conn_id: conn_id_for_read.clone(), name }),
                 ClientMsg::LeaveRoom {} => Some(Command::LeaveRoom { conn_id: conn_id_for_read.clone() }),
                 ClientMsg::SetName { name } => Some(Command::SetName { conn_id: conn_id_for_read.clone(), name }),
                 ClientMsg::SetColor { color } => Some(Command::SetColor { conn_id: conn_id_for_read.clone(), color }),

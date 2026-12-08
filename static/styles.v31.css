@@ -444,6 +444,8 @@ h1 {
 .room-lock { font-size: 0.82rem; margin-left:0; color:#8b8594; }
 .room-join-cta { margin-left:auto; font-weight:700; color:#6d6273; background:#efe8e2; padding:10px 14px; border-radius:12px; white-space:nowrap; }
 .room-row-btn:hover .room-join-cta { background:#e7ddd6; }
+.btn-delete-room { border:1px solid #ecdcdc; background:#fff7f7; color:#a45f5f; font:inherit; font-size:0.85rem; font-weight:700; padding:8px 12px; border-radius:10px; cursor:pointer; margin-left:10px; }
+.btn-delete-room:hover { background:#fbeeee; }
 #homeError { min-height: 1.2em; color:#b35c5c; margin-top:10px; }
 #lobbyRoomName { word-break: break-word; }
 .btn-secondary.active-watch {

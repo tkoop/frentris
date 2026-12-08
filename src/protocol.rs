@@ -51,6 +51,7 @@ pub enum ClientMsg {
     ListRooms {},
     CreateRoom { name: String, password: Option<String> },
     JoinRoom { name: String, password: Option<String> },
+    DeleteRoom { name: String },
     LeaveRoom {},
     SetName { name: String },
     SetColor { color: String },

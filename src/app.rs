@@ -20,6 +20,7 @@ pub enum Command {
     ListRooms { conn_id: String },
     CreateRoom { conn_id: String, name: String, password: Option<String> },
     JoinRoom { conn_id: String, name: String, password: Option<String> },
+    DeleteRoom { conn_id: String, name: String },
     LeaveRoom { conn_id: String },
     SetName { conn_id: String, name: String },
     SetColor { conn_id: String, color: String },
@@ -508,6 +509,19 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
                 state.broadcast_state(&room_name);
             }
             state.broadcast_rooms_list();
+        }
+        Command::DeleteRoom { conn_id, name } => {
+            let room_name = sanitize_room_name(&name);
+            if room_name.is_empty() { return; }
+            let can_delete = state.rooms.get(&room_name).map(|r| r.connected_count() == 0).unwrap_or(false);
+            if !can_delete {
+                state.send_to(&conn_id, ServerMsg::Error { message: "Room can only be deleted when nobody is in it.".into() });
+                return;
+            }
+            state.rooms.remove(&room_name);
+            state.save_rooms();
+            state.broadcast_rooms_list();
+            state.send_to(&conn_id, ServerMsg::RoomsList { rooms: state.rooms_list() });
         }
         Command::LeaveRoom { conn_id } => {
             state.leave_room_internal(&conn_id, true);
