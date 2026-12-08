@@ -456,20 +456,43 @@ fn handle_command(
             }
         }
         Command::PlayAgain { conn_id } => {
-            // "Play again": return to lobby and mark this player ready.
+            // "Play again" on game over = same as readying up for next round.
             if state.game.phase == Phase::GameOver {
-                state.game.reset_to_lobby();
-                state.reset_players_ready();
                 if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
                     p.ready = true;
                 }
                 state.broadcast_lobby(bcast_tx);
+                if state.all_ready() {
+                    let players_snapshot = state.players.clone();
+                    match state.game.start(&players_snapshot) {
+                        Ok(()) => {
+                            let _ = bcast_tx.send(ServerMsg::GameStart {
+                                board_width: state.game.board.width,
+                                board_height: state.game.board.height,
+                            });
+                            state.broadcast_state(bcast_tx);
+                            if state.game.phase == Phase::GameOver {
+                                let _ = bcast_tx.send(ServerMsg::GameOver {
+                                    score: state.game.score,
+                                    lines: state.game.lines,
+                                    level: state.game.level,
+                                    scores: state.game.scores.clone(),
+                                    killer_id: state.game.killer_id.clone(),
+                                });
+                                state.reset_players_ready();
+                            }
+                        }
+                        Err(e) => {
+                            state.send_to(&conn_id, ServerMsg::Error { message: e });
+                        }
+                    }
+                }
             } else if state.game.phase == Phase::Lobby {
                 let _ = conn_id;
             }
         }
         Command::BackToLobby { conn_id } => {
-            // "Go back to lobby": return to lobby and make this person not ready.
+            // "Back to lobby": return everyone to lobby and make this person not ready.
             if state.game.phase == Phase::GameOver {
                 state.game.reset_to_lobby();
                 state.reset_players_ready();

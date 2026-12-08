@@ -294,6 +294,7 @@
         syncMyNameFromPlayers();
         syncView();
         renderPlayers();
+        updatePlayAgainButton();
         break;
 
       case 'game_start':
@@ -742,6 +743,7 @@
       killerNote.textContent = '';
     }
 
+    updatePlayAgainButton();
     gameOverlay.classList.remove('hidden');
   }
 
@@ -755,6 +757,13 @@
   }
   function hideKickedNotice() {
     kickedNotice.classList.add('hidden');
+  }
+
+  function updatePlayAgainButton() {
+    const connected = players.filter(p => p.connected);
+    const readyCount = connected.filter(p => p.ready).length;
+    const total = connected.length;
+    playAgainBtn.textContent = 'Play again ' + readyCount + '/' + total;
   }
 
   // ---------- Inputs ----------
