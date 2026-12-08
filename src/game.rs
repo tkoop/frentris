@@ -27,6 +27,7 @@ pub struct Player {
     pub color: String,
     pub ip: String,
     pub ready: bool,
+    pub watching: bool,
     pub connected: bool,
 }
 
@@ -38,6 +39,7 @@ impl Player {
             color: self.color.clone(),
             ip: self.ip.clone(),
             ready: self.ready,
+            watching: self.watching,
             connected: self.connected,
         }
     }
@@ -90,7 +92,7 @@ impl Game {
     }
 
     pub fn start(&mut self, players: &[Player]) -> Result<(), String> {
-        let active: Vec<&Player> = players.iter().filter(|p| p.connected).collect();
+        let active: Vec<&Player> = players.iter().filter(|p| p.connected && !p.watching).collect();
         if active.is_empty() {
             return Err("No players to start".to_string());
         }

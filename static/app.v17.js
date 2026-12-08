@@ -25,6 +25,7 @@
   const colorInput = document.getElementById('colorInput');
   const saveNameBtn = document.getElementById('saveNameBtn');
   const readyBtn = document.getElementById('readyBtn');
+  const watchBtn = document.getElementById('watchBtn');
   const youColorSwatch = document.getElementById('youColorSwatch');
   const lobbyHint = document.getElementById('lobbyHint');
   const waitingNote = document.getElementById('waitingNote');
@@ -401,8 +402,10 @@
 
     const me = players.find(p => p.id === myId);
     if (me) {
-      readyBtn.textContent = me.ready ? "Ready! (click to unready)" : "I'm ready!";
+      readyBtn.textContent = me.ready ? "Ready! (click to unready)" : "Ready to Play!";
       readyBtn.classList.toggle('ready', !!me.ready);
+      watchBtn.textContent = me.watching ? "Watching (click to stop)" : "I'll just watch";
+      watchBtn.classList.toggle('active-watch', !!me.watching);
       const savedColor = localStorage.getItem('frentris_color');
       const hasSavedColor = savedColor && /^#[0-9a-fA-F]{6}$/.test(savedColor);
       const colorToUse = hasSavedColor ? savedColor : (me.color || myColor);
@@ -418,11 +421,13 @@
 
     const connected = players.filter(p => p.connected);
     if (phase === 'lobby') {
-      if (connected.length === 0) {
-        lobbyHint.textContent = 'The game starts when everyone is ready.';
+      const activePlayers = connected.filter(p => !p.watching);
+      if (activePlayers.length === 0) {
+        lobbyHint.textContent = 'Waiting for players... (watchers don\'t count).';
       } else {
-        const readyCount = connected.filter(p => p.ready).length;
-        lobbyHint.textContent = readyCount + ' of ' + connected.length + ' ready. The game starts when everyone is ready.';
+        const readyCount = activePlayers.filter(p => p.ready).length;
+        const watchingCount = connected.length - activePlayers.length;
+        lobbyHint.textContent = readyCount + ' of ' + activePlayers.length + ' players ready.' + (watchingCount ? (' ' + watchingCount + ' watching.') : '') + ' The game starts when everyone who is playing is ready.';
       }
     }
 
@@ -442,8 +447,9 @@
 
   function playerRowHtml(p) {
     const isMe = p.id === myId;
-    const readyClass = p.ready ? 'ready' : '';
-    const readyText = p.ready ? 'Ready' : 'Not ready';
+    const watching = !!p.watching;
+    const readyClass = p.ready ? 'ready' : (watching ? 'watching' : '');
+    const readyText = p.ready ? 'Ready' : (watching ? 'Watching' : 'Not ready');
     const ip = p.ip ? escapeHtml(p.ip) : '';
     const showKick = phase === 'lobby' && !isMe;
     return '<li class="player-row">' +
@@ -799,7 +805,15 @@
       const next = !(me && me.ready);
       send({ type: 'set_ready', ready: next });
       // optimistic
-      if (me) { me.ready = next; syncView(); renderPlayers(); }
+      if (me) { me.ready = next; if (next) me.watching = false; syncView(); renderPlayers(); }
+    });
+
+    watchBtn.addEventListener('click', () => {
+      const me = players.find(p => p.id === myId);
+      const next = !(me && me.watching);
+      send({ type: 'set_watching', watching: next });
+      // optimistic
+      if (me) { me.watching = next; if (next) me.ready = false; syncView(); renderPlayers(); }
     });
 
     playAgainBtn.addEventListener('click', () => {

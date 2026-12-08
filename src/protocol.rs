@@ -7,6 +7,7 @@ pub struct PlayerInfo {
     pub color: String,
     pub ip: String,
     pub ready: bool,
+    pub watching: bool,
     pub connected: bool,
 }
 
@@ -34,6 +35,7 @@ pub enum ClientMsg {
     SetName { name: String },
     SetColor { color: String },
     SetReady { ready: bool },
+    SetWatching { watching: bool },
     Kick { target_id: String },
     Input { action: String },
     PlayAgain {},

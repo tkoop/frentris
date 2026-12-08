@@ -102,6 +102,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, ip: String) {
                                 conn_id: conn_id_for_read.clone(),
                                 ready,
                             }),
+                            ClientMsg::SetWatching { watching } => Some(Command::SetWatching {
+                                conn_id: conn_id_for_read.clone(),
+                                watching,
+                            }),
                             ClientMsg::Kick { target_id } => Some(Command::Kick {
                                 conn_id: conn_id_for_read.clone(),
                                 target_id,

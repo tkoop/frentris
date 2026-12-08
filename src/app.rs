@@ -28,6 +28,10 @@ pub enum Command {
         conn_id: String,
         ready: bool,
     },
+    SetWatching {
+        conn_id: String,
+        watching: bool,
+    },
     Kick {
         conn_id: String,
         target_id: String,
@@ -122,8 +126,8 @@ impl ServerState {
     }
 
     fn all_ready(&self) -> bool {
-        let connected: Vec<&Player> = self.players.iter().filter(|p| p.connected).collect();
-        !connected.is_empty() && connected.iter().all(|p| p.ready)
+        let active: Vec<&Player> = self.players.iter().filter(|p| p.connected && !p.watching).collect();
+        !active.is_empty() && active.iter().all(|p| p.ready)
     }
 
     fn reset_players_ready(&mut self) {
@@ -265,6 +269,7 @@ fn handle_command(
                 color: color.clone(),
                 ip: ip.clone(),
                 ready: false,
+                watching: false,
                 connected: true,
             };
             // remove any stale entry with same id (shouldn't happen)
@@ -383,10 +388,45 @@ fn handle_command(
             }
             if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
                 p.ready = ready;
+                if ready { p.watching = false; }
             }
             state.broadcast_lobby(bcast_tx);
             if state.all_ready() {
-                // start game
+                let players_snapshot = state.players.clone();
+                match state.game.start(&players_snapshot) {
+                    Ok(()) => {
+                        let _ = bcast_tx.send(ServerMsg::GameStart {
+                            board_width: state.game.board.width,
+                            board_height: state.game.board.height,
+                        });
+                        state.broadcast_state(bcast_tx);
+                        if state.game.phase == Phase::GameOver {
+                            let _ = bcast_tx.send(ServerMsg::GameOver {
+                                score: state.game.score,
+                                lines: state.game.lines,
+                                level: state.game.level,
+                                scores: state.game.scores.clone(),
+                                killer_id: state.game.killer_id.clone(),
+                            });
+                            state.reset_players_ready();
+                        }
+                    }
+                    Err(e) => {
+                        state.send_to(&conn_id, ServerMsg::Error { message: e });
+                    }
+                }
+            }
+        }
+        Command::SetWatching { conn_id, watching } => {
+            if state.game.phase != Phase::Lobby {
+                return;
+            }
+            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
+                p.watching = watching;
+                if watching { p.ready = false; }
+            }
+            state.broadcast_lobby(bcast_tx);
+            if state.all_ready() {
                 let players_snapshot = state.players.clone();
                 match state.game.start(&players_snapshot) {
                     Ok(()) => {
