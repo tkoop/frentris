@@ -692,9 +692,13 @@
     overlayLines.textContent = String(lines);
     overlayLevel.textContent = String(level);
 
-    // total pieces = sum of positive points awarded (approx) not tracked separately; show sum of max(scores,0)
+    // total pieces placed (before killer penalty)
     let totalPieces = 0;
-    for (const k in scores) { if (scores[k] > 0) totalPieces += scores[k]; }
+    for (const id in scores) {
+      const raw = Number(scores[id] || 0);
+      const pieces = (id === killerId) ? (raw + 20) : raw;
+      if (pieces > 0) totalPieces += pieces;
+    }
     overlayPieces.textContent = String(totalPieces);
 
     // Leaderboard
