@@ -337,12 +337,24 @@ h1 {
 }
 
 .lobby-actions {
+  margin-top: 24px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   flex-wrap: wrap;
+  text-align: center;
 }
 .lobby-actions .btn { min-width: 160px; }
+.lobby-actions #readyBtn {
+  min-width: 240px;
+  padding: 16px 30px;
+  font-size: 1.1rem;
+  box-shadow: 0 8px 20px rgba(143, 200, 184, 0.28);
+}
+.lobby-actions #watchBtn {
+  min-width: 180px;
+}
 
 .badge {
   display: inline-flex;
