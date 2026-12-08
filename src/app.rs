@@ -349,12 +349,9 @@ fn handle_tick(state: &mut ServerState) {
         }
         if let Some(msg) = game_over_msg {
             state.send_room(&room_name, &msg);
-            if let Some(room) = state.rooms.get_mut(&room_name) { room.game.reset_to_lobby(); }
-            state.broadcast_lobby(&room_name);
+            state.broadcast_lobby(&room_name); // phase is game_over; clients show overlay
         } else if changed {
             state.broadcast_state(&room_name);
-        } else if state.rooms.get(&room_name).map(|r| r.game.phase == Phase::Playing).unwrap_or(false) {
-            // still broadcast periodically? no, avoid spam; tick already changed when moved.
         }
     }
 }
@@ -512,18 +509,16 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
         Command::Kick { conn_id, target_id } => {
             let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
             let Some(room_name) = conn.room.clone() else { return; };
-            if conn_id == target_id || conn.player_id == target_id { return; }
-            let mut target_conn: Option<String> = None;
+            if conn.player_id == target_id { return; }
+            // target_id is player id
             if let Some(room) = state.rooms.get_mut(&room_name) {
                 if room.game.phase != Phase::Lobby { return; }
-                if let Some((cid, _)) = room.conns.iter().find(|(cid, _)| **cid == target_id || room.players.iter().any(|p| p.id == target_id && p.connected && cid.as_str() == p.id)).map(|(a,b)|(a.clone(),b.clone())) {
-                    target_conn = Some(cid);
+                if let Some(p) = room.players.iter_mut().find(|p| p.id == target_id && p.connected) {
+                    p.connected = false;
+                    p.ready = false;
                 }
-                // simpler: target_id is player id
-                if let Some(p) = room.players.iter_mut().find(|p| p.id == target_id && p.connected) { p.connected = false; p.ready = false; }
                 room.players.retain(|p| p.connected);
             }
-            // find connection by player_id
             let target_cid = state.conns.iter().find(|(_,c)| c.player_id == target_id && c.room.as_deref() == Some(&room_name)).map(|(k,_)| k.clone());
             if let Some(cid) = target_cid {
                 state.send_to(&cid, ServerMsg::Kicked { message: "You were kicked from the lobby. You can join again if you want.".to_string() });
@@ -551,8 +546,7 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
             }
             if let Some(msg) = game_over {
                 state.send_room(&room_name, &msg);
-                if let Some(room) = state.rooms.get_mut(&room_name) { room.game.reset_to_lobby(); }
-                state.broadcast_lobby(&room_name);
+                state.broadcast_lobby(&room_name); // keep phase=game_over until players choose
             } else if changed {
                 state.broadcast_state(&room_name);
             }
@@ -614,11 +608,9 @@ fn start_room_game(state: &mut ServerState, room_name: &str) {
         let Some(room) = state.rooms.get_mut(room_name) else { return; };
         let players_snapshot = room.players.clone();
         if let Err(e) = room.game.start(&players_snapshot) {
-            // send error to all
             let _ = e;
             return;
         }
-        let _ = room;
     }
     if let Some(room) = state.rooms.get(room_name) {
         state.send_room(room_name, &ServerMsg::GameStart { board_width: room.game.board.width, board_height: room.game.board.height });
@@ -629,7 +621,7 @@ fn start_room_game(state: &mut ServerState, room_name: &str) {
     state.broadcast_state(room_name);
     if let Some(msg) = game_over {
         state.send_room(room_name, &msg);
-        if let Some(room) = state.rooms.get_mut(room_name) { room.game.reset_to_lobby(); room.players.iter_mut().for_each(|p| p.ready=false); }
-        state.broadcast_lobby(room_name);
+        if let Some(room) = state.rooms.get_mut(room_name) { room.players.iter_mut().for_each(|p| p.ready=false); }
+        state.broadcast_lobby(room_name); // keep phase=game_over until players choose
     }
 }
