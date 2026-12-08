@@ -56,7 +56,6 @@
   const killerNote = document.getElementById('killerNote');
   const playAgainBtn = document.getElementById('playAgainBtn');
   const backToLobbyBtn = document.getElementById('backToLobbyBtn');
-  const quitBtn = document.getElementById('quitBtn');
 
   // ---------- Tetromino shapes for preview ----------
   const SHAPES = {
@@ -801,24 +800,6 @@
       send({ type: 'back_to_lobby' });
     });
 
-    quitBtn.addEventListener('click', () => {
-      send({ type: 'quit' });
-      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      if (ws) {
-        ws.onclose = null;
-        try { ws.close(); } catch {}
-        ws = null;
-      }
-      hideOverlay();
-      phase = 'lobby';
-      players = [];
-      latestSnapshot = null;
-      syncView();
-      renderPlayers();
-      setConnection('bad', 'Disconnected');
-      lobbyHint.textContent = 'You left the game. Refresh or press Reconnect to join again.';
-      showKickedNotice('You left the game. You can reconnect anytime.');
-    });
 
     reconnectBtn.addEventListener('click', () => {
       hideKickedNotice();

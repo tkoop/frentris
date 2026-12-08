@@ -136,29 +136,27 @@ impl Game {
                 x: spawn_x,
                 y: 0,
             };
-            // If spawn overlaps another active piece, adjust left/right (not to avoid locked pieces).
+            // Adjust left/right to avoid other active pieces or out-of-bounds, but not locked pieces.
             let base_x = piece.x;
-            if board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y) {
-                if !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
-                    let mut found = false;
-                    'nudge: for offset in 1..=self.board.width.max(10) {
-                        for cand in [base_x + offset, base_x - offset] {
-                            if board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, cand, piece.y)
-                                && board::can_place(&self.board, piece.kind, piece.rotation, cand, piece.y, &piece.owner_id, &self.active_pieces) {
-                                piece.x = cand;
-                                found = true;
-                                break 'nudge;
-                            }
+            if !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
+                let mut found = false;
+                'nudge: for offset in 1..=self.board.width.max(10) {
+                    for cand in [base_x + offset, base_x - offset] {
+                        if board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, cand, piece.y)
+                            && board::can_place(&self.board, piece.kind, piece.rotation, cand, piece.y, &piece.owner_id, &self.active_pieces) {
+                            piece.x = cand;
+                            found = true;
+                            break 'nudge;
                         }
                     }
-                    if !found {
-                        // last resort: nudge up (still not avoiding locked pieces)
-                        let mut guard = 0;
-                        while guard < 8 && !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
-                            if !board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y - 1) { break; }
-                            piece.y -= 1;
-                            guard += 1;
-                        }
+                }
+                if !found {
+                    // last resort: nudge up (still not avoiding locked pieces)
+                    let mut guard = 0;
+                    while guard < 8 && !board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y, &piece.owner_id, &self.active_pieces) {
+                        if !board::can_place_ignore_active(&self.board, piece.kind, piece.rotation, piece.x, piece.y - 1) { break; }
+                        piece.y -= 1;
+                        guard += 1;
                     }
                 }
             }
@@ -442,52 +440,44 @@ impl Game {
         let mut found = false;
         let max_off = self.board.width.max(10);
 
-        if board::can_place_ignore_active(&self.board, kind, 0, base_spawn_x, 0) {
-            // Base spot is not blocked by locked pieces. Try to avoid active pieces by nudging left/right.
-            for offset in 0..=max_off {
-                for cand in [base_spawn_x + offset, base_spawn_x - offset] {
-                    if !board::can_place_ignore_active(&self.board, kind, 0, cand, 0) {
-                        continue; // don't avoid locked pieces
-                    }
-                    if board::can_place(&self.board, kind, 0, cand, 0, player_id, &self.active_pieces) {
-                        spawn_x = cand;
-                        spawn_y = 0;
-                        found = true;
-                        break;
-                    }
+        // First pass: find a spot near base that is free of locked/bounds AND free of active pieces.
+        // (We may nudge left/right for bounds or active pieces; locked blocks mean game over.)
+        'search: for offset in 0..=max_off {
+            for cand in [base_spawn_x + offset, base_spawn_x - offset] {
+                if !board::can_place_ignore_active(&self.board, kind, 0, cand, 0) {
+                    continue; // out of bounds or blocked by locked pieces
                 }
-                if found { break; }
+                if board::can_place(&self.board, kind, 0, cand, 0, player_id, &self.active_pieces) {
+                    spawn_x = cand;
+                    spawn_y = 0;
+                    found = true;
+                    break 'search;
+                }
             }
-            if !found {
-                // All nearby left/right spots that are free of locked pieces are occupied by active pieces.
-                // Nudge up slightly as a last resort (still at same x area), but do not avoid locked pieces.
-                'up: for y_try in [-1, -2, -3, -4] {
-                    for offset in 0..=max_off {
-                        for cand in [base_spawn_x + offset, base_spawn_x - offset] {
-                            if !board::can_place_ignore_active(&self.board, kind, 0, cand, y_try) {
-                                continue;
-                            }
-                            if board::can_place(&self.board, kind, 0, cand, y_try, player_id, &self.active_pieces) {
-                                spawn_x = cand;
-                                spawn_y = y_try;
-                                found = true;
-                                break 'up;
-                            }
+        }
+
+        // Second pass: if all valid (non-locked) spots are occupied by active pieces, try nudging up.
+        if !found {
+            'up: for y_try in [-1, -2, -3, -4] {
+                for offset in 0..=max_off {
+                    for cand in [base_spawn_x + offset, base_spawn_x - offset] {
+                        if !board::can_place_ignore_active(&self.board, kind, 0, cand, y_try) {
+                            continue;
+                        }
+                        if board::can_place(&self.board, kind, 0, cand, y_try, player_id, &self.active_pieces) {
+                            spawn_x = cand;
+                            spawn_y = y_try;
+                            found = true;
+                            break 'up;
                         }
                     }
                 }
             }
-        } else {
-            // Blocked by locked/settled pieces at the logical spawn point: board is filled up.
-            found = false;
         }
 
-        if !found && !board::can_place_ignore_active(&self.board, kind, 0, base_spawn_x, 0) {
-            // True game over (locked blocks). Keep base spawn so caller detects it.
-            spawn_x = base_spawn_x;
-            spawn_y = 0;
-        } else if !found {
-            // Couldn't find a non-active-colliding spot; use base and let caller nudge/check.
+        if !found {
+            // No legal spawn found. If the base spot is blocked by locked pieces, it's game over.
+            // Otherwise keep base (caller will handle).
             spawn_x = base_spawn_x;
             spawn_y = 0;
         }
