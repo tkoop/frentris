@@ -9,6 +9,7 @@ pub struct PlayerInfo {
     pub ready: bool,
     pub watching: bool,
     pub connected: bool,
+    pub recent_scores: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -29,6 +29,7 @@ pub struct Player {
     pub ready: bool,
     pub watching: bool,
     pub connected: bool,
+    pub recent_scores: Vec<i32>,
 }
 
 impl Player {
@@ -41,6 +42,7 @@ impl Player {
             ready: self.ready,
             watching: self.watching,
             connected: self.connected,
+            recent_scores: self.recent_scores.clone(),
         }
     }
 }

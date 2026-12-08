@@ -336,6 +336,7 @@ fn handle_tick(state: &mut ServerState) {
             if room.game.phase == Phase::Playing {
                 changed = room.game.tick(&room.players);
                 if room.game.phase == Phase::GameOver {
+                    record_recent_scores(room);
                     game_over_msg = Some(ServerMsg::GameOver {
                         score: room.game.score,
                         lines: room.game.lines,
@@ -435,7 +436,8 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
                 let color = old_same.first().map(|p| p.color.clone()).unwrap_or_else(|| tetromino::random_pastel_color());
                 let watching = if room.game.phase == Phase::Playing { true } else { old_same.first().map(|p| p.watching).unwrap_or(false) };
                 let ready = false;
-                let player = Player { id: conn.player_id.clone(), name, color, ip: conn.ip.clone(), ready, watching, connected: true };
+                let recent_scores = old_same.first().map(|p| p.recent_scores.clone()).unwrap_or_default();
+                let player = Player { id: conn.player_id.clone(), name, color, ip: conn.ip.clone(), ready, watching, connected: true, recent_scores };
                 room.players.retain(|p| p.id != conn.player_id);
                 room.players.push(player);
             }
@@ -537,6 +539,7 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
                 if room.game.phase != Phase::Playing { return; }
                 changed = room.game.apply_input(&conn.player_id, &action, &room.players);
                 if room.game.phase == Phase::GameOver {
+                    record_recent_scores(room);
                     game_over = Some(ServerMsg::GameOver {
                         score: room.game.score, lines: room.game.lines, level: room.game.level,
                         scores: room.game.scores.clone(), killer_id: room.game.killer_id.clone(),
@@ -602,6 +605,19 @@ fn state_make_unique_name(room: &Room, conn_id: &str, desired: &str) -> String {
     base
 }
 
+fn record_recent_scores(room: &mut Room) {
+    // Record final scores for players who participated in this round.
+    for p in room.players.iter_mut() {
+        if let Some(score) = room.game.scores.get(&p.id) {
+            p.recent_scores.push(*score);
+            if p.recent_scores.len() > 5 {
+                let start = p.recent_scores.len() - 5;
+                p.recent_scores = p.recent_scores[start..].to_vec();
+            }
+        }
+    }
+}
+
 fn start_room_game(state: &mut ServerState, room_name: &str) {
     let mut game_over = None;
     {
@@ -614,14 +630,17 @@ fn start_room_game(state: &mut ServerState, room_name: &str) {
     }
     if let Some(room) = state.rooms.get(room_name) {
         state.send_room(room_name, &ServerMsg::GameStart { board_width: room.game.board.width, board_height: room.game.board.height });
+    }
+    if let Some(room) = state.rooms.get_mut(room_name) {
         if room.game.phase == Phase::GameOver {
+            record_recent_scores(room);
             game_over = Some(ServerMsg::GameOver { score: room.game.score, lines: room.game.lines, level: room.game.level, scores: room.game.scores.clone(), killer_id: room.game.killer_id.clone() });
+            room.players.iter_mut().for_each(|p| p.ready=false);
         }
     }
     state.broadcast_state(room_name);
     if let Some(msg) = game_over {
         state.send_room(room_name, &msg);
-        if let Some(room) = state.rooms.get_mut(room_name) { room.players.iter_mut().for_each(|p| p.ready=false); }
         state.broadcast_lobby(room_name); // keep phase=game_over until players choose
     }
 }

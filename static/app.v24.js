@@ -555,7 +555,8 @@
     const watching = !!p.watching;
     const readyClass = p.ready ? 'ready' : (watching ? 'watching' : '');
     const readyText = p.ready ? 'Ready' : (watching ? 'Watching' : 'Not ready');
-    const ip = p.ip ? escapeHtml(p.ip) : '';
+    const scores = Array.isArray(p.recent_scores) ? p.recent_scores : [];
+    const scoresText = scores.length ? ('Recent: ' + scores.slice(-5).join(', ')) : 'No games yet';
     const showKick = phase === 'lobby' && !isMe;
     return '<li class="player-row">' +
       '<span class="player-swatch" style="background:' + escapeHtml(p.color) + '"></span>' +
@@ -564,7 +565,7 @@
           '<span class="player-name">' + escapeHtml(p.name) + '</span>' +
           (isMe ? '<span class="player-you">you</span>' : '') +
         '</div>' +
-        (ip ? '<div class="player-ip">' + ip + '</div>' : '') +
+        '<div class="player-ip">' + escapeHtml(scoresText) + '</div>' +
       '</div>' +
       (showKick ? '<button class="btn-kick" data-kick-id="' + escapeHtml(p.id) + '" type="button">Kick</button>' : '') +
       '<span class="player-status ' + readyClass + '">' + readyText + '</span>' +
