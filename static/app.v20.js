@@ -345,6 +345,7 @@
         currentRoom = msg.room || currentRoom;
         if (currentRoom) { setRoomHash(currentRoom); localStorage.setItem('frentris_last_room', currentRoom); }
         showHomeError('');
+        hideKickedNotice();
         pendingRoomJoin = null;
         if (msg.you.name) {
           nameInput.value = msg.you.name;

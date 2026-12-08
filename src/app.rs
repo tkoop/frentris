@@ -526,7 +526,7 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
             // find connection by player_id
             let target_cid = state.conns.iter().find(|(_,c)| c.player_id == target_id && c.room.as_deref() == Some(&room_name)).map(|(k,_)| k.clone());
             if let Some(cid) = target_cid {
-                state.send_to(&cid, ServerMsg::Kicked { message: "You were kicked from the lobby. You can refresh to reconnect.".to_string() });
+                state.send_to(&cid, ServerMsg::Kicked { message: "You were kicked from the lobby. You can join again if you want.".to_string() });
                 if let Some(c) = state.conns.get_mut(&cid) { c.room = None; }
                 if let Some(room) = state.rooms.get_mut(&room_name) { room.conns.remove(&cid); }
             }
