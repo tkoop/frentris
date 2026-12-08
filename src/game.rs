@@ -430,7 +430,8 @@ impl Game {
         self.killer_id = Some(killer_id.to_string());
         self.apply_game_over_penalty();
         self.phase = Phase::Ending;
-        self.ending_ticks = 6; // short eye-candy delay before game over screen
+        let ms = self.tick_interval_ms().max(1);
+        self.ending_ticks = ((2500 + ms - 1) / ms).clamp(2, 20) as u8; // ~2.5s
     }
 
     fn lock_and_spawn(&mut self, player_id: &str, players: &[Player]) {

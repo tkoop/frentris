@@ -129,7 +129,7 @@
   function sfxReady() { beep({freq: 440, dur: 0.06, type:'sine', vol:0.04}); beep({freq: 660, dur: 0.08, type:'sine', vol:0.04, when:0.05}); }
 
   const BUBBLE_COLORS = {
-    black:'#4a4a4a', white:'#f5f5f5', red:'#e86b6b', orange:'#f2a65a',
+    black:'#3f3f46', white:'#e7ecef', red:'#e86b6b', orange:'#f2a65a',
     purple:'#b08ae6', yellow:'#f2d96b', brown:'#a07a5a', blue:'#6faee6',
     green:'#7fc98a', grey:'#9a9a9a', beige:'#e8d8bf'
   };
@@ -778,8 +778,8 @@
       ctx.beginPath(); ctx.arc(cx + wobX - r*0.28, cy + wobY - r*0.28, Math.max(1.5, r*0.28), 0, Math.PI*2); ctx.fill();
       // ring
       ctx.globalAlpha = 0.9;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = (b.kind === 'white') ? '#b9c7d3' : ((b.kind === 'black') ? '#1f1f24' : color);
+      ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(cx + wobX, cy + wobY, r, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
