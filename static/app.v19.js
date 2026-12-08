@@ -13,10 +13,23 @@
   let prevLines = 0;
   let prevLockedCount = 0;
   let prevPhase = 'lobby';
+  let currentRoom = null;
+  let rooms = [];
+  let pendingRoomJoin = null;
 
   // ---------- Elements ----------
+  const homeView = document.getElementById('homeView');
   const lobbyView = document.getElementById('lobbyView');
   const gameView = document.getElementById('gameView');
+  const roomNameInput = document.getElementById('roomNameInput');
+  const roomPasswordInput = document.getElementById('roomPasswordInput');
+  const createRoomBtn = document.getElementById('createRoomBtn');
+  const roomsListEl = document.getElementById('roomsList');
+  const roomCountBadge = document.getElementById('roomCountBadge');
+  const noRoomsNote = document.getElementById('noRoomsNote');
+  const homeError = document.getElementById('homeError');
+  const lobbyRoomName = document.getElementById('lobbyRoomName');
+  const leaveRoomBtn = document.getElementById('leaveRoomBtn');
   const playersList = document.getElementById('playersList');
   const playersListGame = document.getElementById('playersListGame');
   const playerCountBadge = document.getElementById('playerCountBadge');
@@ -254,17 +267,87 @@
   }
 
   // ---------- Message handling ----------
+  function roomFromHash() {
+    const h = location.hash || '';
+    const m = h.match(/^#\/room\/(.+)$/);
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+  }
+  function setRoomHash(name) {
+    const want = '#/room/' + encodeURIComponent(name);
+    if (location.hash !== want) location.hash = want;
+  }
+  function clearRoomHash() {
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  }
+  function saveRoomPassword(name, pw) {
+    try { localStorage.setItem('frentris_room_pw:' + name, pw); } catch {}
+  }
+  function getRoomPassword(name) {
+    try { return localStorage.getItem('frentris_room_pw:' + name) || ''; } catch { return ''; }
+  }
+  function showHomeError(msg) { homeError.textContent = msg || ''; }
+
+  function renderRooms() {
+    roomCountBadge.textContent = String(rooms.length);
+    noRoomsNote.style.display = rooms.length ? 'none' : 'block';
+    roomsListEl.innerHTML = rooms.map(r => {
+      const lock = r.has_password ? '<span class="room-lock">🔒</span>' : '<span class="room-lock muted">Public</span>';
+      return '<li class="player-row room-row" data-room="' + escapeHtml(r.name) + '">' +
+        '<div class="player-main">' +
+          '<div class="player-name-line"><span class="player-name">' + escapeHtml(r.name) + '</span>' + lock + '</div>' +
+          '<div class="player-ip">' + r.player_count + ' player' + (r.player_count === 1 ? '' : 's') + '</div>' +
+        '</div>' +
+        '<button class="btn btn-secondary btn-join-room" type="button" data-join-room="' + escapeHtml(r.name) + '" data-has-password="' + (r.has_password ? '1' : '0') + '">Join</button>' +
+      '</li>';
+    }).join('');
+  }
+
+  function requestJoinRoom(name, password, remember) {
+    pendingRoomJoin = { name, password: password || '' };
+    if (remember && password) saveRoomPassword(name, password);
+    send({ type: 'join_room', name, password: password || null });
+  }
+
   function handleMessage(msg) {
     switch (msg.type) {
+      case 'rooms_list':
+        rooms = msg.rooms || [];
+        renderRooms();
+        // If URL points to a room and we're not in one, try to join.
+        if (!currentRoom) {
+          const wanted = roomFromHash();
+          if (wanted) {
+            const known = rooms.find(r => r.name === wanted);
+            const pw = getRoomPassword(wanted);
+            if (known && known.has_password && !pw) {
+              if (!window.__frentrisAskedRoomPw || window.__frentrisAskedRoomPw !== wanted) {
+                window.__frentrisAskedRoomPw = wanted;
+                const entered = window.prompt('Enter password for room "' + wanted + '":') || '';
+                if (entered) { showHomeError(''); requestJoinRoom(wanted, entered, true); }
+                else { showHomeError('Room "' + wanted + '" needs a password.'); }
+              }
+            } else if (!pendingRoomJoin) {
+              requestJoinRoom(wanted, pw, false);
+            }
+          }
+        }
+        syncView();
+        break;
+      case 'room_joined':
+        // handled by welcome
+        break;
       case 'welcome':
         myId = msg.you.id;
         myColor = msg.you.color;
         players = msg.players || [];
         phase = msg.phase || 'lobby';
+        currentRoom = msg.room || currentRoom;
+        if (currentRoom) { setRoomHash(currentRoom); localStorage.setItem('frentris_last_room', currentRoom); }
+        showHomeError('');
+        pendingRoomJoin = null;
         if (msg.you.name) {
           nameInput.value = msg.you.name;
-          // Only persist the server-assigned name if we don't already have a saved one.
-          // If we do have a saved one, we send it as hello and will save the confirmed name later.
           if (!localStorage.getItem('frentris_name')) {
             localStorage.setItem('frentris_name', msg.you.name);
           }
@@ -280,7 +363,6 @@
           if (colorInput) colorInput.value = savedColor;
           send({ type: 'set_color', color: savedColor });
         } else {
-          // Persist the server-assigned color so it sticks across refreshes
           localStorage.setItem('frentris_color', myColor);
         }
 
@@ -295,6 +377,7 @@
       case 'lobby_update':
         players = msg.players || players;
         phase = msg.phase || phase;
+        if (msg.room) currentRoom = msg.room;
         // if we got a lobby update while in game_over phase locally, respect server
         if (phase === 'lobby') {
           latestSnapshot = null;
@@ -332,19 +415,28 @@
         break;
 
       case 'kicked':
-        setConnection('bad', 'Kicked');
-        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if (ws) {
-          ws.onclose = null;
-          try { ws.close(); } catch {}
-          ws = null;
-        }
+        // Kicked from room -> go back to home view
+        currentRoom = null;
+        phase = 'lobby';
+        players = [];
+        latestSnapshot = null;
+        hideOverlay();
+        clearRoomHash();
         showKickedNotice(msg.message || 'You were kicked from the lobby.');
+        syncView();
+        renderPlayers();
+        renderRooms();
+        send({ type: 'list_rooms' });
         break;
 
       case 'error':
         console.warn('Server error:', msg.message);
-        lobbyHint.textContent = msg.message || 'Something went wrong.';
+        pendingRoomJoin = null;
+        if (!currentRoom) {
+          showHomeError(msg.message || 'Something went wrong.');
+        } else {
+          lobbyHint.textContent = msg.message || 'Something went wrong.';
+        }
         break;
     }
   }
@@ -404,9 +496,13 @@
   }
 
   function syncView() {
-    const inGame = (phase === 'playing' || phase === 'game_over');
-    lobbyView.classList.toggle('hidden', inGame);
+    const inRoom = !!currentRoom;
+    const inGame = inRoom && (phase === 'playing' || phase === 'game_over');
+    homeView.classList.toggle('hidden', inRoom);
+    lobbyView.classList.toggle('hidden', !inRoom || inGame);
     gameView.classList.toggle('hidden', !inGame);
+
+    lobbyRoomName.textContent = currentRoom ? ('Room: ' + currentRoom) : 'Lobby';
 
     const me = players.find(p => p.id === myId);
     if (me) {
@@ -782,6 +878,49 @@
 
   // ---------- Inputs ----------
   function bindUi() {
+    createRoomBtn.addEventListener('click', () => {
+      const name = (roomNameInput.value || '').trim();
+      const password = (roomPasswordInput.value || '').trim();
+      if (!name) { showHomeError('Room name is required.'); return; }
+      if (name.length > 64) { showHomeError('Room name is too long.'); return; }
+      showHomeError('');
+      if (password) saveRoomPassword(name, password);
+      send({ type: 'create_room', name, password: password || null });
+    });
+
+    roomNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); createRoomBtn.click(); }
+    });
+    roomPasswordInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); createRoomBtn.click(); }
+    });
+
+    leaveRoomBtn.addEventListener('click', () => {
+      send({ type: 'leave_room' });
+      currentRoom = null;
+      phase = 'lobby';
+      players = [];
+      latestSnapshot = null;
+      hideOverlay();
+      clearRoomHash();
+      syncView();
+      renderPlayers();
+    });
+
+    roomsListEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-join-room]');
+      if (!btn) return;
+      const name = btn.getAttribute('data-join-room');
+      const needsPw = btn.getAttribute('data-has-password') === '1';
+      let pw = getRoomPassword(name);
+      if (needsPw && !pw) {
+        pw = window.prompt('Enter password for room "' + name + '":') || '';
+        if (!pw) return;
+      }
+      showHomeError('');
+      requestJoinRoom(name, pw, true);
+    });
+
     saveNameBtn.addEventListener('click', () => {
       const name = nameInput.value.trim();
       if (!name) return;

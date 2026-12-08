@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.v18.css" />
+  <link rel="stylesheet" href="/styles.v19.css" />
 </head>
 <body>
   <div class="page-bg">
@@ -28,12 +28,45 @@
         </div>
       </header>
 
-      <!-- LOBBY VIEW -->
-      <main id="lobbyView" class="view">
+      <!-- HOME VIEW -->
+      <main id="homeView" class="view">
         <section class="card lobby-card">
           <div class="card-header">
-            <h2>Lobby</h2>
-            <p class="muted">Everyone plays on one big board. Get ready together!</p>
+            <h2>Rooms</h2>
+            <p class="muted">Pick a room to join, or create a new one.</p>
+          </div>
+          <div class="create-room">
+            <label class="field">
+              <span>Room name</span>
+              <input id="roomNameInput" type="text" maxlength="64" placeholder="Room name" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Password (optional)</span>
+              <input id="roomPasswordInput" type="password" maxlength="64" placeholder="Leave blank for no password" autocomplete="off" />
+            </label>
+            <button id="createRoomBtn" class="btn btn-primary" type="button">Create room</button>
+          </div>
+          <p class="muted small" id="homeError"></p>
+        </section>
+        <section class="card players-card">
+          <div class="card-header row">
+            <h2>Available rooms</h2>
+            <span class="badge" id="roomCountBadge">0</span>
+          </div>
+          <ul id="roomsList" class="players-list"></ul>
+          <p class="muted small" id="noRoomsNote">No rooms yet. Create one!</p>
+        </section>
+      </main>
+
+      <!-- LOBBY VIEW -->
+      <main id="lobbyView" class="view hidden">
+        <section class="card lobby-card">
+          <div class="card-header row">
+            <div>
+              <h2 id="lobbyRoomName">Lobby</h2>
+              <p class="muted">Everyone plays on one big board. Get ready together!</p>
+            </div>
+            <button id="leaveRoomBtn" class="btn btn-secondary" type="button">Leave room</button>
           </div>
 
           <div class="lobby-you">
@@ -168,6 +201,6 @@
     </div>
   </div>
 
-  <script src="/app.v18.js"></script>
+  <script src="/app.v19.js"></script>
 </body>
 </html>

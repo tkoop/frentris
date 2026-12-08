@@ -406,6 +406,14 @@ h1 {
   background: #eef0f6;
   color: #6f7690;
 }
+.create-room { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-top:14px; }
+.create-room .field { min-width: 220px; flex:1; }
+.create-room .btn { height: 44px; }
+.room-row { align-items:center; }
+.room-lock { font-size: 0.8rem; margin-left:8px; color:#8b8594; }
+.btn-join-room { padding: 8px 14px; font-size:0.9rem; }
+#homeError { min-height: 1.2em; color:#b35c5c; margin-top:10px; }
+#lobbyRoomName { word-break: break-word; }
 .btn-secondary.active-watch {
   background: #e9ebf3;
   color: #5b627a;

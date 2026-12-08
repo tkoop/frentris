@@ -9,7 +9,7 @@ use app::AppState;
 use axum::routing::get;
 use axum::Router;
 use std::net::SocketAddr;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
@@ -22,11 +22,10 @@ async fn main() {
         .init();
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    let (bcast_tx, _bcast_rx) = broadcast::channel(256);
 
-    app::spawn_game_loop(cmd_rx, bcast_tx.clone());
+    app::spawn_game_loop(cmd_rx);
 
-    let state = AppState { cmd_tx, bcast_tx };
+    let state = AppState { cmd_tx };
 
     let static_dir = ServeDir::new("static").not_found_service(ServeFile::new("static/index.html"));
 

@@ -29,9 +29,20 @@ pub struct ActivePieceView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoomSummary {
+    pub name: String,
+    pub has_password: bool,
+    pub player_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     Hello { name: Option<String>, player_id: Option<String> },
+    ListRooms {},
+    CreateRoom { name: String, password: Option<String> },
+    JoinRoom { name: String, password: Option<String> },
+    LeaveRoom {},
     SetName { name: String },
     SetColor { color: String },
     SetReady { ready: bool },
@@ -72,11 +83,23 @@ pub struct GameSnapshot {
 pub enum ServerMsg {
     Welcome {
         you: PlayerInfo,
+        room: String,
+        phase: String,
+        players: Vec<PlayerInfo>,
+        game: Option<GameSnapshot>,
+    },
+    RoomsList {
+        rooms: Vec<RoomSummary>,
+    },
+    RoomJoined {
+        room: String,
+        has_password: bool,
         phase: String,
         players: Vec<PlayerInfo>,
         game: Option<GameSnapshot>,
     },
     LobbyUpdate {
+        room: String,
         players: Vec<PlayerInfo>,
         phase: String,
     },

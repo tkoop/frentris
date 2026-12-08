@@ -1,9 +1,11 @@
 use crate::game::{Game, Phase, Player};
-use crate::protocol::{PlayerInfo, ServerMsg};
+use crate::protocol::{PlayerInfo, RoomSummary, ServerMsg};
 use crate::tetromino;
-use rand::Rng;
 use std::collections::HashMap;
-use tokio::sync::{broadcast, mpsc};
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc};
 
 #[derive(Debug)]
 pub enum Command {
@@ -14,179 +16,310 @@ pub enum Command {
         requested_id: Option<String>,
         reply: mpsc::UnboundedSender<ServerMsg>,
     },
-    Disconnect {
-        conn_id: String,
-    },
-    SetName {
-        conn_id: String,
-        name: String,
-    },
-    SetColor {
-        conn_id: String,
-        color: String,
-    },
-    SetReady {
-        conn_id: String,
-        ready: bool,
-    },
-    SetWatching {
-        conn_id: String,
-        watching: bool,
-    },
-    Kick {
-        conn_id: String,
-        target_id: String,
-    },
-    Input {
-        conn_id: String,
-        action: String,
-    },
-    PlayAgain {
-        conn_id: String,
-    },
-    BackToLobby {
-        conn_id: String,
-    },
-    Quit {
-        conn_id: String,
-    },
+    Disconnect { conn_id: String },
+    ListRooms { conn_id: String },
+    CreateRoom { conn_id: String, name: String, password: Option<String> },
+    JoinRoom { conn_id: String, name: String, password: Option<String> },
+    LeaveRoom { conn_id: String },
+    SetName { conn_id: String, name: String },
+    SetColor { conn_id: String, color: String },
+    SetReady { conn_id: String, ready: bool },
+    SetWatching { conn_id: String, watching: bool },
+    Kick { conn_id: String, target_id: String },
+    Input { conn_id: String, action: String },
+    PlayAgain { conn_id: String },
+    BackToLobby { conn_id: String },
+    Quit { conn_id: String },
     Tick,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     pub cmd_tx: mpsc::UnboundedSender<Command>,
-    pub bcast_tx: broadcast::Sender<ServerMsg>,
 }
 
-pub struct ServerState {
-    pub players: Vec<Player>,
-    pub game: Game,
-    // per-connection sender for targeted messages (welcome)
-    pub conns: HashMap<String, mpsc::UnboundedSender<ServerMsg>>,
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct RoomMetaPersist {
+    name: String,
+    password: Option<String>,
+    created_at: i64,
+    abandoned_at: Option<i64>,
 }
 
-impl ServerState {
-    pub fn new() -> Self {
-        Self {
-            players: Vec::new(),
-            game: Game::empty(),
-            conns: HashMap::new(),
-        }
+struct Room {
+    meta: RoomMetaPersist,
+    players: Vec<Player>,
+    game: Game,
+    conns: HashMap<String, mpsc::UnboundedSender<ServerMsg>>,
+}
+
+impl Room {
+    fn new(meta: RoomMetaPersist) -> Self {
+        Self { meta, players: Vec::new(), game: Game::empty(), conns: HashMap::new() }
     }
-
     fn player_infos(&self) -> Vec<PlayerInfo> {
         self.players.iter().filter(|p| p.connected).map(|p| p.info()).collect()
     }
-
-    fn broadcast_lobby(&self, bcast_tx: &broadcast::Sender<ServerMsg>) {
-        let _ = bcast_tx.send(ServerMsg::LobbyUpdate {
-            players: self.player_infos(),
-            phase: self.game.phase.as_str().to_string(),
-        });
-    }
-
-    fn broadcast_state(&self, bcast_tx: &broadcast::Sender<ServerMsg>) {
-        let snapshot = self.game.snapshot(None, &self.players);
-        let _ = bcast_tx.send(ServerMsg::State { snapshot });
-    }
-
-    fn send_to(&self, conn_id: &str, msg: ServerMsg) {
-        if let Some(tx) = self.conns.get(conn_id) {
-            let _ = tx.send(msg);
-        }
-    }
-
-    fn make_unique_name(&self, desired: &str) -> String {
-        let base = desired.trim();
-        let base = if base.is_empty() { "Player" } else { base };
-        let base = &base.chars().take(24).collect::<String>();
-        let mut name = base.clone();
-        let mut n = 2;
-        while self.players.iter().any(|p| p.connected && p.name.eq_ignore_ascii_case(&name)) {
-            name = format!("{}{}", base, n);
-            n += 1;
-        }
-        name
-    }
-
-    fn normalize_name(&self, desired: &str) -> String {
-        let base = desired.trim();
-        let base = if base.is_empty() { "Player" } else { base };
-        base.chars().take(24).collect()
-    }
-
-    fn make_unique_color(&self) -> String {
-        for _ in 0..20 {
-            let c = tetromino::random_pastel_color();
-            if !self.players.iter().any(|p| p.connected && p.color == c) {
-                return c;
-            }
-        }
-        tetromino::random_pastel_color()
-    }
-
-    fn all_ready(&self) -> bool {
-        let active: Vec<&Player> = self.players.iter().filter(|p| p.connected && !p.watching).collect();
-        !active.is_empty() && active.iter().all(|p| p.ready)
-    }
-
-    fn reset_players_ready(&mut self) {
-        for p in &mut self.players {
-            p.ready = false;
-        }
+    fn connected_count(&self) -> usize {
+        self.players.iter().filter(|p| p.connected).count()
     }
 }
 
-pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>, bcast_tx: broadcast::Sender<ServerMsg>) {
-    tokio::spawn(async move {
-        let mut state = ServerState::new();
-        let mut current_ms: u64 = 800;
-        let mut tick_interval = tokio::time::interval(std::time::Duration::from_millis(current_ms));
-        tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // consume the immediate first tick
-        tick_interval.tick().await;
+#[derive(Clone)]
+struct ConnInfo {
+    reply: mpsc::UnboundedSender<ServerMsg>,
+    player_id: String,
+    name: String,
+    color: String,
+    ip: String,
+    room: Option<String>,
+}
 
+pub struct ServerState {
+    rooms: HashMap<String, Room>,
+    conns: HashMap<String, ConnInfo>, // conn_id -> info
+    persist_path: PathBuf,
+}
+
+fn now_ts() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
+fn sanitize_room_name(name: &str) -> String {
+    name.trim().chars().take(64).collect::<String>()
+}
+
+fn normalize_password(pw: Option<String>) -> Option<String> {
+    match pw {
+        Some(p) => {
+            let t = p.trim().to_string();
+            if t.is_empty() { None } else { Some(t.chars().take(64).collect()) }
+        }
+        None => None,
+    }
+}
+
+impl ServerState {
+    fn new(persist_path: PathBuf) -> Self {
+        let mut s = Self { rooms: HashMap::new(), conns: HashMap::new(), persist_path };
+        s.load_rooms();
+        s
+    }
+
+    fn load_rooms(&mut self) {
+        if let Ok(data) = fs::read_to_string(&self.persist_path) {
+            if let Ok(metas) = serde_json::from_str::<Vec<RoomMetaPersist>>(&data) {
+                let now = now_ts();
+                for mut m in metas {
+                    // drop rooms abandoned more than 8 days ago
+                    if let Some(ab) = m.abandoned_at {
+                        if now - ab > 8 * 24 * 60 * 60 { continue; }
+                    }
+                    if m.abandoned_at.is_none() {
+                        // persisted but no connected players after restart => mark abandoned now
+                        m.abandoned_at = Some(now);
+                    }
+                    let name = m.name.clone();
+                    self.rooms.insert(name, Room::new(m));
+                }
+            }
+        }
+    }
+
+    fn save_rooms(&self) {
+        let mut metas: Vec<RoomMetaPersist> = self.rooms.values().map(|r| r.meta.clone()).collect();
+        metas.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        if let Some(parent) = self.persist_path.parent() { let _ = fs::create_dir_all(parent); }
+        if let Ok(data) = serde_json::to_string_pretty(&metas) {
+            let _ = fs::write(&self.persist_path, data);
+        }
+    }
+
+    fn send_to(&self, conn_id: &str, msg: ServerMsg) {
+        if let Some(c) = self.conns.get(conn_id) { let _ = c.reply.send(msg); }
+    }
+
+    fn send_room(&self, room_name: &str, msg: &ServerMsg) {
+        if let Some(room) = self.rooms.get(room_name) {
+            for cid in room.conns.keys() {
+                if let Some(c) = self.conns.get(cid) { let _ = c.reply.send(msg.clone()); }
+            }
+        }
+    }
+
+    fn rooms_list(&self) -> Vec<RoomSummary> {
+        let mut list: Vec<RoomSummary> = self.rooms.values().map(|r| RoomSummary {
+            name: r.meta.name.clone(),
+            has_password: r.meta.password.is_some(),
+            player_count: r.connected_count(),
+        }).collect();
+        list.sort_by(|a,b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        list
+    }
+
+    fn broadcast_rooms_list(&self) {
+        let msg = ServerMsg::RoomsList { rooms: self.rooms_list() };
+        // send to conns not in a room
+        for c in self.conns.values() {
+            if c.room.is_none() { let _ = c.reply.send(msg.clone()); }
+        }
+    }
+
+    fn cleanup_rooms(&mut self) {
+        let now = now_ts();
+        let mut to_remove = Vec::new();
+        for (name, room) in self.rooms.iter() {
+            if room.connected_count() == 0 {
+                if let Some(ab) = room.meta.abandoned_at {
+                    if now - ab > 8 * 24 * 60 * 60 { to_remove.push(name.clone()); }
+                }
+            }
+        }
+        for name in to_remove { self.rooms.remove(&name); }
+        self.save_rooms();
+    }
+
+    fn make_unique_name(&self, room: &Room, conn_id: &str, desired: &str) -> String {
+        let base = desired.trim();
+        let base = if base.is_empty() { "Player" } else { base };
+        let base: String = base.chars().take(24).collect();
+        if room.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&base)) {
+            let mut n = 2;
+            loop {
+                let name = format!("{}{}", base, n);
+                if !room.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&name)) { return name; }
+                n += 1;
+            }
+        }
+        base
+    }
+
+    fn room_mut(&mut self, room_name: &str) -> Option<&mut Room> { self.rooms.get_mut(room_name) }
+    fn room(&self, room_name: &str) -> Option<&Room> { self.rooms.get(room_name) }
+
+    fn broadcast_lobby(&self, room_name: &str) {
+        if let Some(room) = self.room(room_name) {
+            self.send_room(room_name, &ServerMsg::LobbyUpdate {
+                room: room_name.to_string(),
+                players: room.player_infos(),
+                phase: room.game.phase.as_str().to_string(),
+            });
+        }
+    }
+
+    fn broadcast_state(&self, room_name: &str) {
+        if let Some(room) = self.room(room_name) {
+            for cid in room.conns.keys() {
+                let snap = room.game.snapshot(Some(cid), &room.players);
+                self.send_to(cid, ServerMsg::State { snapshot: snap });
+            }
+        }
+    }
+
+    fn send_welcome(&self, conn_id: &str, room_name: &str) {
+        let Some(room) = self.room(room_name) else { return; };
+        let Some(player) = room.players.iter().find(|p| p.id == conn_id) else { return; };
+        let snapshot = if room.game.phase == Phase::Playing || room.game.phase == Phase::GameOver {
+            Some(room.game.snapshot(Some(conn_id), &room.players))
+        } else { None };
+        self.send_to(conn_id, ServerMsg::Welcome {
+            you: player.info(),
+            room: room_name.to_string(),
+            phase: room.game.phase.as_str().to_string(),
+            players: room.player_infos(),
+            game: snapshot,
+        });
+    }
+
+    fn leave_room_internal(&mut self, conn_id: &str, notify: bool) {
+        let room_name = self.conns.get(conn_id).and_then(|c| c.room.clone());
+        let Some(room_name) = room_name else { return; };
+        if let Some(conn) = self.conns.get_mut(conn_id) { conn.room = None; }
+        let mut should_game_over = false;
+        let mut became_empty = false;
+        if let Some(room) = self.rooms.get_mut(&room_name) {
+            room.conns.remove(conn_id);
+            if let Some(p) = room.players.iter_mut().find(|p| p.id == conn_id) {
+                p.connected = false;
+                p.ready = false;
+            }
+            if room.game.phase == Phase::Playing {
+                room.game.remove_player_piece(conn_id);
+                let any_connected = room.players.iter().any(|p| p.connected);
+                if !any_connected {
+                    room.game.reset_to_lobby();
+                    room.players.clear();
+                } else if room.game.active_pieces.is_empty() {
+                    should_game_over = true;
+                }
+            } else {
+                room.players.retain(|p| p.connected);
+                if room.players.is_empty() { room.game.reset_to_lobby(); }
+            }
+            if room.connected_count() == 0 {
+                room.meta.abandoned_at = Some(now_ts());
+                became_empty = true;
+            }
+        }
+        if should_game_over {
+            if let Some(room) = self.rooms.get_mut(&room_name) {
+                room.game.phase = Phase::GameOver;
+                // game over without a clear killer
+            }
+            // broadcast game over
+            if let Some(room) = self.rooms.get(&room_name) {
+                let msg = ServerMsg::GameOver {
+                    score: room.game.score,
+                    lines: room.game.lines,
+                    level: room.game.level,
+                    scores: room.game.scores.clone(),
+                    killer_id: room.game.killer_id.clone(),
+                };
+                self.send_room(&room_name, &msg);
+                if let Some(room) = self.rooms.get_mut(&room_name) { room.game.reset_to_lobby(); room.players.iter_mut().for_each(|p| p.ready=false); }
+            }
+        }
+        if notify {
+            self.broadcast_lobby(&room_name);
+            if self.rooms.get(&room_name).map(|r| r.game.phase == Phase::Playing).unwrap_or(false) {
+                self.broadcast_state(&room_name);
+            }
+        }
+        if became_empty { self.save_rooms(); }
+        self.broadcast_rooms_list();
+    }
+}
+
+pub fn new_id() -> String {
+    let mut n: u64 = rand::random();
+    if n == 0 { n = 1; }
+    format!("{:016x}", n)
+}
+
+fn sanitize_color(input: &str) -> Option<String> {
+    let s = input.trim();
+    if s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit()) { Some(s.to_lowercase()) } else { None }
+}
+
+pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>) {
+    tokio::spawn(async move {
+        let persist_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("data").join("rooms.json");
+        let mut state = ServerState::new(persist_path);
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(800));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut cleanup = tokio::time::interval(std::time::Duration::from_secs(60));
+        cleanup.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = tick_interval.tick() => {
-                    if state.game.phase == Phase::Playing {
-                        let _changed = state.game.tick(&state.players);
-                        state.broadcast_state(&bcast_tx);
-
-                        if state.game.phase == Phase::GameOver {
-                            let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
-                            state.reset_players_ready();
-                        } else {
-                            let ms = state.game.tick_interval_ms();
-                            if ms != current_ms {
-                                current_ms = ms;
-                                tick_interval = tokio::time::interval(std::time::Duration::from_millis(current_ms));
-                                tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                                // consume immediate first tick so we don't double-tick
-                                tick_interval.tick().await;
-                            }
-                        }
-                    }
+                _ = tick.tick() => {
+                    handle_tick(&mut state);
+                }
+                _ = cleanup.tick() => {
+                    state.cleanup_rooms();
+                    state.broadcast_rooms_list();
                 }
                 Some(cmd) = cmd_rx.recv() => {
-                    handle_command(cmd, &mut state, &bcast_tx, &mut tick_interval);
-                    // If a game just started, sync interval
-                    if state.game.phase == Phase::Playing {
-                        let ms = state.game.tick_interval_ms();
-                        if ms != current_ms {
-                            current_ms = ms;
-                            tick_interval = tokio::time::interval(std::time::Duration::from_millis(current_ms));
-                            tick_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                            tick_interval.tick().await;
-                        }
-                    }
+                    handle_command(cmd, &mut state);
                 }
                 else => break,
             }
@@ -194,412 +327,309 @@ pub fn spawn_game_loop(mut cmd_rx: mpsc::UnboundedReceiver<Command>, bcast_tx: b
     });
 }
 
-fn sanitize_color(input: &str) -> Option<String> {
-    let s = input.trim();
-    if s.len() != 7 || !s.starts_with('#') {
-        return None;
-    }
-    if s[1..].chars().all(|c| c.is_ascii_hexdigit()) {
-        Some(s.to_lowercase())
-    } else {
-        None
+fn handle_tick(state: &mut ServerState) {
+    let room_names: Vec<String> = state.rooms.keys().cloned().collect();
+    for room_name in room_names {
+        let mut game_over_msg: Option<ServerMsg> = None;
+        let mut changed = false;
+        if let Some(room) = state.rooms.get_mut(&room_name) {
+            if room.game.phase == Phase::Playing {
+                changed = room.game.tick(&room.players);
+                if room.game.phase == Phase::GameOver {
+                    game_over_msg = Some(ServerMsg::GameOver {
+                        score: room.game.score,
+                        lines: room.game.lines,
+                        level: room.game.level,
+                        scores: room.game.scores.clone(),
+                        killer_id: room.game.killer_id.clone(),
+                    });
+                    room.players.iter_mut().for_each(|p| p.ready = false);
+                }
+            }
+        }
+        if let Some(msg) = game_over_msg {
+            state.send_room(&room_name, &msg);
+            if let Some(room) = state.rooms.get_mut(&room_name) { room.game.reset_to_lobby(); }
+            state.broadcast_lobby(&room_name);
+        } else if changed {
+            state.broadcast_state(&room_name);
+        } else if state.rooms.get(&room_name).map(|r| r.game.phase == Phase::Playing).unwrap_or(false) {
+            // still broadcast periodically? no, avoid spam; tick already changed when moved.
+        }
     }
 }
 
-fn handle_command(
-    cmd: Command,
-    state: &mut ServerState,
-    bcast_tx: &broadcast::Sender<ServerMsg>,
-    _tick_interval: &mut tokio::time::Interval,
-) {
+
+fn handle_command(cmd: Command, state: &mut ServerState) {
     match cmd {
         Command::Join { conn_id, name, ip, requested_id, reply } => {
             let ip = ip.trim().to_string();
-            if ip.is_empty() {
-                let _ = reply.send(ServerMsg::Error { message: "Could not determine your IP address.".to_string() });
+            if ip.is_empty() { let _ = reply.send(ServerMsg::Error { message: "Could not determine your IP address.".to_string() }); return; }
+            let stable_id = requested_id.unwrap_or_else(|| conn_id.clone()).trim().chars().take(64).collect::<String>();
+            let player_id = if stable_id.is_empty() { conn_id.clone() } else { stable_id };
+            let desired = name.unwrap_or_else(tetromino::random_name);
+            let base = desired.trim();
+            let base = if base.is_empty() { "Player" } else { base };
+            let base: String = base.chars().take(24).collect();
+            let color = tetromino::random_pastel_color();
+            state.conns.insert(conn_id.clone(), ConnInfo {
+                reply: reply.clone(),
+                player_id: player_id.clone(),
+                name: base,
+                color,
+                ip,
+                room: None,
+            });
+            let _ = reply.send(ServerMsg::RoomsList { rooms: state.rooms_list() });
+        }
+        Command::ListRooms { conn_id } => {
+            state.send_to(&conn_id, ServerMsg::RoomsList { rooms: state.rooms_list() });
+        }
+        Command::CreateRoom { conn_id, name, password } => {
+            let room_name = sanitize_room_name(&name);
+            if room_name.is_empty() { state.send_to(&conn_id, ServerMsg::Error { message: "Room name is required.".into() }); return; }
+            let password = normalize_password(password);
+            if state.rooms.contains_key(&room_name) {
+                state.send_to(&conn_id, ServerMsg::Error { message: "That room already exists".into() });
                 return;
             }
-            // Prefer stable client-provided player_id (stored in localStorage) so refresh reconnects same person,
-            // while multiple different people from same IP are allowed.
-            let stable_id = requested_id
-                .unwrap_or_else(|| conn_id.clone())
-                .trim()
-                .chars()
-                .take(64)
-                .collect::<String>();
-            let conn_id = if stable_id.is_empty() { conn_id } else { stable_id };
+            let pw_for_join = password.clone();
+            state.rooms.insert(room_name.clone(), Room::new(RoomMetaPersist {
+                name: room_name.clone(),
+                password,
+                created_at: now_ts(),
+                abandoned_at: Some(now_ts()),
+            }));
+            state.save_rooms();
+            // join it (creator knows the password)
+            handle_command(Command::JoinRoom { conn_id: conn_id.clone(), name: room_name, password: pw_for_join }, state);
+            state.broadcast_rooms_list();
+        }
+        Command::JoinRoom { conn_id, name, password } => {
+            let room_name = sanitize_room_name(&name);
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let (exists, needs_pw, pw_ok) = if let Some(room) = state.rooms.get(&room_name) {
+                let ok = match &room.meta.password {
+                    None => true,
+                    Some(expected) => password.as_ref().map(|p| p.trim() == expected).unwrap_or(false),
+                };
+                (true, room.meta.password.is_some(), ok)
+            } else { (false, false, false) };
+            if !exists { state.send_to(&conn_id, ServerMsg::Error { message: "Room not found.".into() }); return; }
+            if !pw_ok { state.send_to(&conn_id, ServerMsg::Error { message: if needs_pw { "Password required.".into() } else { "Could not join room.".into() } }); return; }
+            // leave current room first
+            state.leave_room_internal(&conn_id, true);
+            if let Some(c) = state.conns.get_mut(&conn_id) { c.room = Some(room_name.clone()); }
 
-            // Reconnect: if same player_id already exists, replace that session.
-            let old_same_player: Vec<Player> = state.players.iter()
-                .filter(|p| p.connected && p.id == conn_id)
-                .cloned()
-                .collect();
-            for old in &old_same_player {
-                state.conns.remove(&old.id);
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == old.id) {
-                    p.connected = false;
+            let mut should_start_as_watcher = false;
+            let mut snapshot_for_joiner: Option<ServerMsg> = None;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                room.meta.abandoned_at = None;
+                room.conns.insert(conn_id.clone(), conn.reply.clone());
+                // remove stale same player id
+                let old_same: Vec<Player> = room.players.iter().filter(|p| p.connected && p.id == conn.player_id).cloned().collect();
+                for old in &old_same {
+                    if let Some(p) = room.players.iter_mut().find(|p| p.id == old.id) { p.connected = false; }
+                    if room.game.phase == Phase::Playing { room.game.remove_player_piece(&old.id); }
                 }
-                if state.game.phase == Phase::Playing {
-                    state.game.remove_player_piece(&old.id);
-                }
+                room.players.retain(|p| p.connected);
+                let desired = conn.name.clone();
+                let name = state_make_unique_name(room, &conn.player_id, &desired);
+                let color = old_same.first().map(|p| p.color.clone()).unwrap_or_else(|| tetromino::random_pastel_color());
+                let watching = if room.game.phase == Phase::Playing { true } else { old_same.first().map(|p| p.watching).unwrap_or(false) };
+                let ready = false;
+                let player = Player { id: conn.player_id.clone(), name, color, ip: conn.ip.clone(), ready, watching, connected: true };
+                room.players.retain(|p| p.id != conn.player_id);
+                room.players.push(player);
             }
-            // Remove disconnected players
-            state.players.retain(|p| p.connected);
-            if state.game.phase == Phase::Playing && state.game.active_pieces.is_empty() {
-                let _ = bcast_tx.send(ServerMsg::GameOver {
-                    score: state.game.score,
-                    lines: state.game.lines,
-                    level: state.game.level,
-                    scores: state.game.scores.clone(),
-                    killer_id: state.game.killer_id.clone(),
-                });
-                state.game.reset_to_lobby();
-                state.reset_players_ready();
+            state.save_rooms();
+            state.send_welcome(&conn_id, &room_name);
+            state.broadcast_lobby(&room_name);
+            if state.rooms.get(&room_name).map(|r| r.game.phase == Phase::Playing).unwrap_or(false) {
+                state.broadcast_state(&room_name);
             }
-
-            // Prefer saved name sent by client; otherwise reuse previous name for this player; otherwise random.
-            let previous = old_same_player.first();
-            let desired = name
-                .filter(|n| !n.trim().is_empty())
-                .or_else(|| previous.map(|p| p.name.clone()))
-                .unwrap_or_else(tetromino::random_name);
-            let desired = state.normalize_name(&desired);
-            let name = if state.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&desired)) {
-                state.make_unique_name(&desired)
-            } else {
-                desired
-            };
-            let color = previous.map(|p| p.color.clone()).unwrap_or_else(|| state.make_unique_color());
-            let watching = previous.map(|p| p.watching).unwrap_or(false);
-
-            let player = Player {
-                id: conn_id.clone(),
-                name: name.clone(),
-                color: color.clone(),
-                ip: ip.clone(),
-                ready: false,
-                watching,
-                connected: true,
-            };
-            // remove any stale entry with same id (shouldn't happen)
-            state.players.retain(|p| p.id != conn_id);
-            state.players.push(player.clone());
-            state.conns.insert(conn_id.clone(), reply.clone());
-
-            let snapshot = if state.game.phase == Phase::Playing {
-                Some(state.game.snapshot(Some(&conn_id), &state.players))
-            } else {
-                None
-            };
-            let _ = reply.send(ServerMsg::Welcome {
-                you: player.info(),
-                phase: state.game.phase.as_str().to_string(),
-                players: state.player_infos(),
-                game: snapshot,
-            });
-            state.broadcast_lobby(bcast_tx);
-            if state.game.phase == Phase::Playing {
-                // if we removed someone's piece due to reconnect, sync game state
-                state.broadcast_state(bcast_tx);
-            }
+            state.broadcast_rooms_list();
+        }
+        Command::LeaveRoom { conn_id } => {
+            state.leave_room_internal(&conn_id, true);
+            state.send_to(&conn_id, ServerMsg::RoomsList { rooms: state.rooms_list() });
         }
         Command::Disconnect { conn_id } => {
+            state.leave_room_internal(&conn_id, true);
             state.conns.remove(&conn_id);
-            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id) {
-                p.connected = false;
-                p.ready = false;
-            }
-            // remove from active game
-            if state.game.phase == Phase::Playing {
-                state.game.remove_player_piece(&conn_id);
-                // if no active pieces/players left, reset
-                let any_connected = state.players.iter().any(|p| p.connected);
-                if !any_connected {
-                    state.game.reset_to_lobby();
-                    state.players.clear();
-                } else if state.game.active_pieces.is_empty() {
-                    // end round
-                    let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
-                    state.game.reset_to_lobby();
-                    state.reset_players_ready();
-                    state.broadcast_lobby(bcast_tx);
-                    return;
-                } else {
-                    state.broadcast_state(bcast_tx);
-                }
-            } else {
-                // in lobby, just drop disconnected players
-                state.players.retain(|p| p.connected);
-                if state.players.is_empty() {
-                    state.game.reset_to_lobby();
-                }
-            }
-            state.broadcast_lobby(bcast_tx);
         }
         Command::SetName { conn_id, name } => {
-            let desired = state.normalize_name(&name);
-            let my_ip = state.players.iter().find(|p| p.id == conn_id).map(|p| p.ip.clone());
-            // If name conflicts with another same-IP session (stale), evict it.
-            let evicted: Vec<String> = state.players.iter()
-                .filter(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&desired))
-                .filter(|p| my_ip.as_ref().map(|ip| &p.ip == ip).unwrap_or(false))
-                .map(|p| p.id.clone())
-                .collect();
-            for eid in evicted {
-                state.conns.remove(&eid);
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == eid) {
-                    p.connected = false;
-                    p.ready = false;
-                }
-                if state.game.phase == Phase::Playing {
-                    state.game.remove_player_piece(&eid);
-                }
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            let desired = name.trim().chars().take(24).collect::<String>();
+            let desired = if desired.is_empty() { "Player".to_string() } else { desired };
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                let name = state_make_unique_name(room, &conn.player_id, &desired);
+                if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.name = name.clone(); }
+                if let Some(c) = state.conns.get_mut(&conn_id) { c.name = name; }
             }
-            state.players.retain(|p| p.connected || p.id == conn_id);
-            let name = if state.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&desired)) {
-                // Different person has this name: make ours unique.
-                state.make_unique_name(&desired)
-            } else {
-                desired
-            };
-            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                p.name = name;
-            }
-            state.broadcast_lobby(bcast_tx);
-            if state.game.phase == Phase::Playing {
-                state.broadcast_state(bcast_tx);
-            }
+            state.broadcast_lobby(&room_name);
         }
         Command::SetColor { conn_id, color } => {
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
             if let Some(color) = sanitize_color(&color) {
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                    p.color = color.clone();
+                if let Some(room) = state.rooms.get_mut(&room_name) {
+                    if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.color = color.clone(); }
+                    if let Some(piece) = room.game.active_pieces.get_mut(&conn.player_id) { piece.color = color.clone(); }
                 }
-                if let Some(piece) = state.game.active_pieces.get_mut(&conn_id) {
-                    piece.color = color;
-                }
-                state.broadcast_lobby(bcast_tx);
-                if state.game.phase == Phase::Playing || state.game.phase == Phase::GameOver {
-                    state.broadcast_state(bcast_tx);
-                }
+                if let Some(c) = state.conns.get_mut(&conn_id) { c.color = color; }
+                state.broadcast_lobby(&room_name);
+                if state.rooms.get(&room_name).map(|r| r.game.phase == Phase::Playing).unwrap_or(false) { state.broadcast_state(&room_name); }
             }
         }
         Command::SetReady { conn_id, ready } => {
-            if state.game.phase != Phase::Lobby {
-                // can only ready in lobby
-                return;
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            let mut should_start = false;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase != Phase::Lobby { return; }
+                if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.ready = ready; if ready { p.watching = false; } }
+                let active: Vec<&Player> = room.players.iter().filter(|p| p.connected && !p.watching).collect();
+                should_start = !active.is_empty() && active.iter().all(|p| p.ready);
             }
-            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                p.ready = ready;
-                if ready { p.watching = false; }
-            }
-            state.broadcast_lobby(bcast_tx);
-            if state.all_ready() {
-                let players_snapshot = state.players.clone();
-                match state.game.start(&players_snapshot) {
-                    Ok(()) => {
-                        let _ = bcast_tx.send(ServerMsg::GameStart {
-                            board_width: state.game.board.width,
-                            board_height: state.game.board.height,
-                        });
-                        state.broadcast_state(bcast_tx);
-                        if state.game.phase == Phase::GameOver {
-                            let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
-                            state.reset_players_ready();
-                        }
-                    }
-                    Err(e) => {
-                        state.send_to(&conn_id, ServerMsg::Error { message: e });
-                    }
-                }
-            }
+            state.broadcast_lobby(&room_name);
+            if should_start { start_room_game(state, &room_name); }
         }
         Command::SetWatching { conn_id, watching } => {
-            if state.game.phase != Phase::Lobby {
-                return;
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            let mut should_start = false;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase != Phase::Lobby { return; }
+                if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.watching = watching; if watching { p.ready = false; } }
+                let active: Vec<&Player> = room.players.iter().filter(|p| p.connected && !p.watching).collect();
+                should_start = !active.is_empty() && active.iter().all(|p| p.ready);
             }
-            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                p.watching = watching;
-                if watching { p.ready = false; }
-            }
-            state.broadcast_lobby(bcast_tx);
-            if state.all_ready() {
-                let players_snapshot = state.players.clone();
-                match state.game.start(&players_snapshot) {
-                    Ok(()) => {
-                        let _ = bcast_tx.send(ServerMsg::GameStart {
-                            board_width: state.game.board.width,
-                            board_height: state.game.board.height,
-                        });
-                        state.broadcast_state(bcast_tx);
-                        if state.game.phase == Phase::GameOver {
-                            let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
-                            state.reset_players_ready();
-                        }
-                    }
-                    Err(e) => {
-                        state.send_to(&conn_id, ServerMsg::Error { message: e });
-                    }
-                }
-            }
+            state.broadcast_lobby(&room_name);
+            if should_start { start_room_game(state, &room_name); }
         }
         Command::Kick { conn_id, target_id } => {
-            if state.game.phase != Phase::Lobby {
-                return;
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            if conn_id == target_id || conn.player_id == target_id { return; }
+            let mut target_conn: Option<String> = None;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase != Phase::Lobby { return; }
+                if let Some((cid, _)) = room.conns.iter().find(|(cid, _)| **cid == target_id || room.players.iter().any(|p| p.id == target_id && p.connected && cid.as_str() == p.id)).map(|(a,b)|(a.clone(),b.clone())) {
+                    target_conn = Some(cid);
+                }
+                // simpler: target_id is player id
+                if let Some(p) = room.players.iter_mut().find(|p| p.id == target_id && p.connected) { p.connected = false; p.ready = false; }
+                room.players.retain(|p| p.connected);
             }
-            if conn_id == target_id {
-                return;
+            // find connection by player_id
+            let target_cid = state.conns.iter().find(|(_,c)| c.player_id == target_id && c.room.as_deref() == Some(&room_name)).map(|(k,_)| k.clone());
+            if let Some(cid) = target_cid {
+                state.send_to(&cid, ServerMsg::Kicked { message: "You were kicked from the lobby. You can refresh to reconnect.".to_string() });
+                if let Some(c) = state.conns.get_mut(&cid) { c.room = None; }
+                if let Some(room) = state.rooms.get_mut(&room_name) { room.conns.remove(&cid); }
             }
-            // Only connected players can kick
-            if !state.players.iter().any(|p| p.id == conn_id && p.connected) {
-                return;
-            }
-            if let Some(target) = state.players.iter_mut().find(|p| p.id == target_id && p.connected) {
-                target.connected = false;
-                target.ready = false;
-            } else {
-                return;
-            }
-            state.send_to(&target_id, ServerMsg::Kicked {
-                message: "You were kicked from the lobby. You can refresh to reconnect.".to_string(),
-            });
-            state.conns.remove(&target_id);
-            state.players.retain(|p| p.connected);
-            state.broadcast_lobby(bcast_tx);
+            state.broadcast_lobby(&room_name);
+            state.broadcast_rooms_list();
         }
         Command::Input { conn_id, action } => {
-            if state.game.phase != Phase::Playing {
-                return;
-            }
-            let changed = state.game.apply_input(&conn_id, &action, &state.players);
-            if changed {
-                state.broadcast_state(bcast_tx);
-                if state.game.phase == Phase::GameOver {
-                    let _ = bcast_tx.send(ServerMsg::GameOver {
-                                score: state.game.score,
-                                lines: state.game.lines,
-                                level: state.game.level,
-                                scores: state.game.scores.clone(),
-                                killer_id: state.game.killer_id.clone(),
-                            });
-                    state.reset_players_ready();
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            let mut game_over = None;
+            let mut changed = false;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase != Phase::Playing { return; }
+                changed = room.game.apply_input(&conn.player_id, &action, &room.players);
+                if room.game.phase == Phase::GameOver {
+                    game_over = Some(ServerMsg::GameOver {
+                        score: room.game.score, lines: room.game.lines, level: room.game.level,
+                        scores: room.game.scores.clone(), killer_id: room.game.killer_id.clone(),
+                    });
+                    room.players.iter_mut().for_each(|p| p.ready = false);
                 }
+            }
+            if let Some(msg) = game_over {
+                state.send_room(&room_name, &msg);
+                if let Some(room) = state.rooms.get_mut(&room_name) { room.game.reset_to_lobby(); }
+                state.broadcast_lobby(&room_name);
+            } else if changed {
+                state.broadcast_state(&room_name);
             }
         }
         Command::PlayAgain { conn_id } => {
-            // "Play again" on game over = same as readying up for next round.
-            if state.game.phase == Phase::GameOver {
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                    p.ready = true;
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            let mut should_start = false;
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase == Phase::GameOver {
+                    if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.ready = true; p.watching = false; }
+                    let active: Vec<&Player> = room.players.iter().filter(|p| p.connected && !p.watching).collect();
+                    should_start = !active.is_empty() && active.iter().all(|p| p.ready);
                 }
-                state.broadcast_lobby(bcast_tx);
-                if state.all_ready() {
-                    let players_snapshot = state.players.clone();
-                    match state.game.start(&players_snapshot) {
-                        Ok(()) => {
-                            let _ = bcast_tx.send(ServerMsg::GameStart {
-                                board_width: state.game.board.width,
-                                board_height: state.game.board.height,
-                            });
-                            state.broadcast_state(bcast_tx);
-                            if state.game.phase == Phase::GameOver {
-                                let _ = bcast_tx.send(ServerMsg::GameOver {
-                                    score: state.game.score,
-                                    lines: state.game.lines,
-                                    level: state.game.level,
-                                    scores: state.game.scores.clone(),
-                                    killer_id: state.game.killer_id.clone(),
-                                });
-                                state.reset_players_ready();
-                            }
-                        }
-                        Err(e) => {
-                            state.send_to(&conn_id, ServerMsg::Error { message: e });
-                        }
-                    }
-                }
-            } else if state.game.phase == Phase::Lobby {
-                let _ = conn_id;
             }
+            state.broadcast_lobby(&room_name);
+            if should_start { start_room_game(state, &room_name); }
         }
         Command::BackToLobby { conn_id } => {
-            // "Back to lobby": return everyone to lobby and make this person not ready.
-            if state.game.phase == Phase::GameOver {
-                state.game.reset_to_lobby();
-                state.reset_players_ready();
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                    p.ready = false;
+            let Some(conn) = state.conns.get(&conn_id).cloned() else { return; };
+            let Some(room_name) = conn.room.clone() else { return; };
+            if let Some(room) = state.rooms.get_mut(&room_name) {
+                if room.game.phase == Phase::GameOver {
+                    room.game.reset_to_lobby();
+                    room.players.iter_mut().for_each(|p| p.ready = false);
+                    if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.ready = false; }
+                } else if room.game.phase == Phase::Lobby {
+                    if let Some(p) = room.players.iter_mut().find(|p| p.id == conn.player_id && p.connected) { p.ready = false; }
                 }
-                state.broadcast_lobby(bcast_tx);
-            } else if state.game.phase == Phase::Lobby {
-                if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id && p.connected) {
-                    p.ready = false;
-                }
-                state.broadcast_lobby(bcast_tx);
             }
+            state.broadcast_lobby(&room_name);
         }
         Command::Quit { conn_id } => {
-            // Remove the player entirely.
-            state.conns.remove(&conn_id);
-            if let Some(p) = state.players.iter_mut().find(|p| p.id == conn_id) {
-                p.connected = false;
-                p.ready = false;
-            }
-            if state.game.phase == Phase::Playing {
-                state.game.remove_player_piece(&conn_id);
-                let any_connected = state.players.iter().any(|p| p.connected);
-                if !any_connected {
-                    state.game.reset_to_lobby();
-                    state.players.clear();
-                } else if state.game.active_pieces.is_empty() {
-                    let _ = bcast_tx.send(ServerMsg::GameOver {
-                        score: state.game.score,
-                        lines: state.game.lines,
-                        level: state.game.level,
-                        scores: state.game.scores.clone(),
-                        killer_id: state.game.killer_id.clone(),
-                    });
-                    state.game.reset_to_lobby();
-                    state.reset_players_ready();
-                    state.broadcast_lobby(bcast_tx);
-                    return;
-                } else {
-                    state.broadcast_state(bcast_tx);
-                }
-            } else {
-                state.players.retain(|p| p.connected);
-                if state.players.is_empty() {
-                    state.game.reset_to_lobby();
-                }
-            }
-            state.broadcast_lobby(bcast_tx);
+            state.leave_room_internal(&conn_id, true);
+            state.send_to(&conn_id, ServerMsg::RoomsList { rooms: state.rooms_list() });
         }
-        Command::Tick => {
-            // handled in select loop
-        }
+        Command::Tick => {}
     }
 }
 
-pub fn new_id() -> String {
-    let mut rng = rand::thread_rng();
-    let n: u64 = rng.gen();
-    format!("{:016x}", n)
+fn state_make_unique_name(room: &Room, conn_id: &str, desired: &str) -> String {
+    let base = desired.trim();
+    let base = if base.is_empty() { "Player" } else { base };
+    let base: String = base.chars().take(24).collect();
+    if room.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&base)) {
+        let mut n = 2;
+        loop {
+            let name = format!("{}{}", base, n);
+            if !room.players.iter().any(|p| p.connected && p.id != conn_id && p.name.eq_ignore_ascii_case(&name)) { return name; }
+            n += 1;
+        }
+    }
+    base
+}
+
+fn start_room_game(state: &mut ServerState, room_name: &str) {
+    let mut game_over = None;
+    {
+        let Some(room) = state.rooms.get_mut(room_name) else { return; };
+        let players_snapshot = room.players.clone();
+        if let Err(e) = room.game.start(&players_snapshot) {
+            // send error to all
+            let _ = e;
+            return;
+        }
+        let _ = room;
+    }
+    if let Some(room) = state.rooms.get(room_name) {
+        state.send_room(room_name, &ServerMsg::GameStart { board_width: room.game.board.width, board_height: room.game.board.height });
+        if room.game.phase == Phase::GameOver {
+            game_over = Some(ServerMsg::GameOver { score: room.game.score, lines: room.game.lines, level: room.game.level, scores: room.game.scores.clone(), killer_id: room.game.killer_id.clone() });
+        }
+    }
+    state.broadcast_state(room_name);
+    if let Some(msg) = game_over {
+        state.send_room(room_name, &msg);
+        if let Some(room) = state.rooms.get_mut(room_name) { room.game.reset_to_lobby(); room.players.iter_mut().for_each(|p| p.ready=false); }
+        state.broadcast_lobby(room_name);
+    }
 }
