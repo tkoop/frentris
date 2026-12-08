@@ -16,6 +16,8 @@
   let currentRoom = null;
   let rooms = [];
   let pendingRoomJoin = null;
+  let bubbles = [];
+  let bubbleFlash = null; // {kind, t}
 
   // ---------- Elements ----------
   const homeView = document.getElementById('homeView');
@@ -124,6 +126,34 @@
   function sfxLineClear() { beep({freq: 520, dur: 0.08, type:'sine', vol:0.05}); beep({freq: 780, dur: 0.1, type:'sine', vol:0.05, when:0.06}); }
   function sfxGameOver() { beep({freq: 260, dur: 0.12, type:'triangle', vol:0.05, sweep:-120}); beep({freq: 160, dur: 0.18, type:'triangle', vol:0.04, when:0.1, sweep:-80}); }
   function sfxReady() { beep({freq: 440, dur: 0.06, type:'sine', vol:0.04}); beep({freq: 660, dur: 0.08, type:'sine', vol:0.04, when:0.05}); }
+
+  const BUBBLE_COLORS = {
+    black:'#4a4a4a', white:'#f5f5f5', red:'#e86b6b', orange:'#f2a65a',
+    purple:'#b08ae6', yellow:'#f2d96b', brown:'#a07a5a', blue:'#6faee6',
+    green:'#7fc98a', grey:'#9a9a9a', beige:'#e8d8bf'
+  };
+
+  function sfxBubble(kind) {
+    const map = {
+      black:[120,0.12,'sawtooth'], white:[520,0.16,'sine'], red:[180,0.08,'square'],
+      orange:[340,0.08,'triangle'], purple:[260,0.1,'sine'], yellow:[660,0.08,'triangle'],
+      brown:[100,0.1,'square'], blue:[440,0.07,'sine'], green:[300,0.09,'triangle'],
+      grey:[200,0.18,'sine'], beige:[380,0.07,'triangle']
+    };
+    const m = map[kind] || [400,0.08,'sine'];
+    beep({freq:m[0], dur:m[1], type:m[2], vol:0.05});
+    beep({freq:m[0]*1.5, dur:m[1]*0.7, type:'sine', vol:0.03, when:0.03});
+  }
+
+  function flashBoardForBubble(kind) {
+    const wrap = document.querySelector('.board-wrap');
+    if (!wrap) return;
+    const color = BUBBLE_COLORS[kind] || '#fff';
+    wrap.style.transition = 'box-shadow 0.08s ease, background 0.08s ease';
+    wrap.style.boxShadow = '0 0 0 3px ' + color + '55, 0 0 30px ' + color + '44 inset';
+    wrap.style.background = color + '18';
+    setTimeout(() => { wrap.style.boxShadow = ''; wrap.style.background = ''; }, 180);
+  }
   function playInputSound(action) {
     if (action === 'left' || action === 'right') sfxMove();
     else if (action === 'rotate') sfxRotate();
@@ -430,6 +460,12 @@
         send({ type: 'list_rooms' });
         break;
 
+      case 'bubble_hit':
+        sfxBubble(msg.kind);
+        bubbleFlash = { kind: msg.kind, t: Date.now() };
+        flashBoardForBubble(msg.kind);
+        break;
+
       case 'error':
         console.warn('Server error:', msg.message);
         pendingRoomJoin = null;
@@ -445,6 +481,7 @@
   function applySnapshot(snap) {
     players = snap.players || players;
     phase = snap.phase || phase;
+    bubbles = snap.bubbles || [];
     if (snap.you) myId = snap.you;
     const me = players.find(p => p.id === myId);
     if (me) {
@@ -661,6 +698,9 @@
       ctx.restore();
     }
 
+    // Bubbles
+    drawBubbles(ctx, snap.bubbles || bubbles || [], cell, pad);
+
     // Active pieces
     const active = snap.active_pieces || [];
     // draw others first, then own piece on top
@@ -679,6 +719,42 @@
     ctx.strokeStyle = dark ? '#5a5563' : '#dccfc6';
     ctx.lineWidth = 2;
     ctx.strokeRect(pad, pad, w * cell, h * cell);
+  }
+
+  function drawBubbles(ctx, list, cell, pad) {
+    const t = Date.now() / 1000;
+    for (const b of list) {
+      const x = b.x, y = b.y;
+      if (y < 0) continue;
+      const cx = pad + x * cell + cell / 2;
+      const cy = pad + y * cell + cell / 2;
+      const wobX = Math.sin(t * 2.2 + x * 0.7 + y * 0.3) * 1.5;
+      const wobY = Math.cos(t * 2.0 + x * 0.4 + y * 0.9) * 1.5;
+      const r = Math.max(4, cell * 0.34 + Math.sin(t * 3 + x + y) * 0.8);
+      const color = BUBBLE_COLORS[b.kind] || '#ccc';
+      ctx.save();
+      // glow
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(cx + wobX, cy + wobY, r + 3, 0, Math.PI * 2); ctx.fill();
+      // bubble
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(cx + wobX, cy + wobY, r, 0, Math.PI * 2); ctx.fill();
+      // highlight
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(cx + wobX - r*0.28, cy + wobY - r*0.28, Math.max(1.5, r*0.28), 0, Math.PI*2); ctx.fill();
+      // ring
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx + wobX, cy + wobY, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function drawCell(ctx, x, y, cell, pad, color, alpha, highlight) {
@@ -1064,6 +1140,14 @@
     }
   }
 
+  let animReq = null;
+  function animLoop() {
+    animReq = requestAnimationFrame(animLoop);
+    if (phase === 'playing' && latestSnapshot && (bubbles && bubbles.length)) {
+      renderBoard(latestSnapshot);
+    }
+  }
+
   // ---------- Init ----------
   function init() {
     const saved = localStorage.getItem('frentris_name');
@@ -1080,6 +1164,7 @@
     connect();
     // Draw empty preview
     renderPreview({ previews: {} });
+    animLoop();
   }
 
   if (document.readyState === 'loading') {

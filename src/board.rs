@@ -16,9 +16,17 @@ pub struct ActivePiece {
     pub rotation: u8,
     pub x: i32,
     pub y: i32,
+    pub destructive_left: u8,
+    pub slow_left: u16,
+    pub fast_left: u16,
+    pub hidden_ticks: u16,
 }
 
 impl ActivePiece {
+    pub fn new(owner_id: String, color: String, kind: Kind, rotation: u8, x: i32, y: i32) -> Self {
+        Self { owner_id, color, kind, rotation, x, y, destructive_left: 0, slow_left: 0, fast_left: 0, hidden_ticks: 0 }
+    }
+
     pub fn cells(&self) -> [(i32, i32); 4] {
         let offs = tetromino::cells(self.kind, self.rotation);
         [

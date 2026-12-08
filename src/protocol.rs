@@ -30,6 +30,14 @@ pub struct ActivePieceView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BubbleInfo {
+    pub id: String,
+    pub kind: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomSummary {
     pub name: String,
     pub has_password: bool,
@@ -77,6 +85,7 @@ pub struct GameSnapshot {
     pub scores: std::collections::HashMap<String, i32>, // per-player points
     pub killer_id: Option<String>,
     pub you: Option<String>,
+    pub bubbles: Vec<BubbleInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +129,12 @@ pub enum ServerMsg {
     },
     Kicked {
         message: String,
+    },
+    BubbleHit {
+        kind: String,
+        by: String,
+        x: i32,
+        y: i32,
     },
     Error {
         message: String,

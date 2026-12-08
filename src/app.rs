@@ -332,9 +332,12 @@ fn handle_tick(state: &mut ServerState) {
     for room_name in room_names {
         let mut game_over_msg: Option<ServerMsg> = None;
         let mut changed = false;
+        let mut bubble_hits: Vec<crate::game::BubbleHit> = Vec::new();
         if let Some(room) = state.rooms.get_mut(&room_name) {
             if room.game.phase == Phase::Playing {
-                changed = room.game.tick(&room.players);
+                let (c, hits) = room.game.tick(&room.players);
+                changed = c;
+                bubble_hits = hits;
                 if room.game.phase == Phase::GameOver {
                     record_recent_scores(room);
                     game_over_msg = Some(ServerMsg::GameOver {
@@ -347,6 +350,9 @@ fn handle_tick(state: &mut ServerState) {
                     room.players.iter_mut().for_each(|p| p.ready = false);
                 }
             }
+        }
+        for hit in bubble_hits {
+            state.send_room(&room_name, &ServerMsg::BubbleHit { kind: hit.kind.as_str().to_string(), by: hit.by, x: hit.x, y: hit.y });
         }
         if let Some(msg) = game_over_msg {
             state.send_room(&room_name, &msg);
@@ -535,9 +541,12 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
             let Some(room_name) = conn.room.clone() else { return; };
             let mut game_over = None;
             let mut changed = false;
+            let mut bubble_hits: Vec<crate::game::BubbleHit> = Vec::new();
             if let Some(room) = state.rooms.get_mut(&room_name) {
                 if room.game.phase != Phase::Playing { return; }
-                changed = room.game.apply_input(&conn.player_id, &action, &room.players);
+                let (c, hits) = room.game.apply_input(&conn.player_id, &action, &room.players);
+                changed = c;
+                bubble_hits = hits;
                 if room.game.phase == Phase::GameOver {
                     record_recent_scores(room);
                     game_over = Some(ServerMsg::GameOver {
@@ -546,6 +555,9 @@ fn handle_command(cmd: Command, state: &mut ServerState) {
                     });
                     room.players.iter_mut().for_each(|p| p.ready = false);
                 }
+            }
+            for hit in bubble_hits {
+                state.send_room(&room_name, &ServerMsg::BubbleHit { kind: hit.kind.as_str().to_string(), by: hit.by, x: hit.x, y: hit.y });
             }
             if let Some(msg) = game_over {
                 state.send_room(&room_name, &msg);
