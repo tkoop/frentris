@@ -739,6 +739,35 @@
       }
     }
 
+    // Player name labels above active pieces
+    const nameById = {};
+    for (const p of (snap.players || [])) nameById[p.id] = p.name || '';
+    ctx.save();
+    const fontSize = Math.max(9, Math.min(12, Math.floor(cell * 0.52)));
+    ctx.font = `300 ${fontSize}px Nunito, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = dark ? 'rgba(235, 230, 224, 0.62)' : 'rgba(70, 62, 72, 0.55)';
+    for (const piece of ordered) {
+      const name = nameById[piece.owner_id];
+      if (!name) continue;
+      const cells = piece.cells || [];
+      if (cells.length === 0) continue;
+      let minX = Infinity, maxX = -Infinity, minVisibleY = Infinity;
+      for (const coord of cells) {
+        const cy = coord[1];
+        const cx = coord[0];
+        if (cy >= 0 && cy < minVisibleY) minVisibleY = cy;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+      }
+      if (minVisibleY === Infinity) continue;
+      const centerX = pad + ((minX + maxX + 1) / 2) * cell;
+      const labelY = Math.max(fontSize + 1, pad + minVisibleY * cell - 1);
+      ctx.fillText(name, centerX, labelY);
+    }
+    ctx.restore();
+
     // Subtle board border
     ctx.strokeStyle = dark ? '#5a5563' : '#dccfc6';
     ctx.lineWidth = 2;
