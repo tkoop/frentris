@@ -823,12 +823,12 @@
         const dark = isDarkMode();
         const fontSize = Math.max(7, Math.min(10, Math.floor(cell * 0.38)));
         ctx.shadowBlur = 0;
-        ctx.globalAlpha = 0.68;
-        ctx.fillStyle = dark ? 'rgba(235,230,224,0.78)' : 'rgba(60,54,62,0.70)';
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = dark ? 'rgba(245,241,236,0.95)' : 'rgba(50,44,52,0.88)';
         ctx.font = `300 ${fontSize}px Nunito, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillText(label, cx + wobX, cy + wobY + r + 2);
+        ctx.fillText(label, cx + wobX, cy + wobY + r + 5);
       }
       ctx.restore();
     }
