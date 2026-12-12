@@ -133,6 +133,11 @@
     purple:'#b08ae6', yellow:'#f2d96b', brown:'#a07a5a', blue:'#6faee6',
     green:'#7fc98a', grey:'#9a9a9a', beige:'#e8d8bf'
   };
+  const BUBBLE_NAMES = {
+    black:'faster', white:'slower', red:'chomper', orange:'morpher',
+    purple:'switcher', yellow:'lifter', brown:'downer', blue:'longy',
+    green:'sweeper', grey:'poofer', beige:'liney'
+  };
 
   function sfxBubble(kind) {
     const map = {
@@ -812,6 +817,19 @@
       ctx.strokeStyle = (b.kind === 'white') ? '#b9c7d3' : ((b.kind === 'black') ? '#1f1f24' : color);
       ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(cx + wobX, cy + wobY, r, 0, Math.PI * 2); ctx.stroke();
+      // name
+      const label = BUBBLE_NAMES[b.kind];
+      if (label) {
+        const dark = isDarkMode();
+        const fontSize = Math.max(7, Math.min(10, Math.floor(cell * 0.38)));
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.68;
+        ctx.fillStyle = dark ? 'rgba(235,230,224,0.78)' : 'rgba(60,54,62,0.70)';
+        ctx.font = `300 ${fontSize}px Nunito, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(label, cx + wobX, cy + wobY + r + 2);
+      }
       ctx.restore();
     }
   }
