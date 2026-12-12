@@ -20,11 +20,12 @@ pub struct ActivePiece {
     pub slow_left: u16,
     pub fast_left: u16,
     pub hidden_ticks: u16,
+    pub chomping: bool,
 }
 
 impl ActivePiece {
     pub fn new(owner_id: String, color: String, kind: Kind, rotation: u8, x: i32, y: i32) -> Self {
-        Self { owner_id, color, kind, rotation, x, y, destructive_left: 0, slow_left: 0, fast_left: 0, hidden_ticks: 0 }
+        Self { owner_id, color, kind, rotation, x, y, destructive_left: 0, slow_left: 0, fast_left: 0, hidden_ticks: 0, chomping: false }
     }
 
     pub fn cells(&self) -> [(i32, i32); 4] {
@@ -46,6 +47,7 @@ impl ActivePiece {
             y: self.y,
             rotation: self.rotation,
             cells: self.cells().iter().map(|(x, y)| [*x, *y]).collect(),
+            chomping: self.chomping,
         }
     }
 }

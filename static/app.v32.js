@@ -736,11 +736,13 @@
     const ordered = active.slice().sort((a, b) => (a.owner_id === myId ? 1 : 0) - (b.owner_id === myId ? 1 : 0));
     for (const piece of ordered) {
       const isMe = piece.owner_id === myId;
+      const isChomping = !!piece.chomping;
+      const blink = isChomping ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(Date.now() / 70))) : 1.0;
       for (const coord of (piece.cells || [])) {
         const x = coord[0];
         const y = coord[1];
         if (y < 0) continue;
-        drawCell(ctx, x, y, cell, pad, piece.color, 1.0, isMe);
+        drawCell(ctx, x, y, cell, pad, piece.color, blink, isMe || isChomping);
       }
     }
 

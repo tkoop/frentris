@@ -347,6 +347,40 @@ impl Game {
         let Some(piece) = self.active_pieces.get(player_id).cloned() else { return (false, Vec::new()); };
         if piece.hidden_ticks > 0 { return (false, Vec::new()); }
         let mut hits = Vec::new();
+
+        if piece.chomping {
+            // Chomper: plunge downward, destroying locked blocks and other falling pieces in the way.
+            let next_cells = board::piece_cells(piece.kind, piece.rotation, piece.x, piece.y + 1);
+            // Floor / out-of-bounds means we've reached the bottom.
+            if next_cells.iter().any(|(cx, cy)| *cx < 0 || *cx >= self.board.width || *cy >= self.board.height) {
+                if let Some(p) = self.active_pieces.get_mut(player_id) { p.chomping = false; }
+                self.lock_and_spawn(player_id, players);
+                return (true, hits);
+            }
+            // Destroy locked blocks in the path.
+            for (cx, cy) in next_cells {
+                if cy >= 0 { self.destroy_locked_at(cx, cy); }
+            }
+            // Destroy other active pieces in the path.
+            let mut to_remove: Vec<String> = Vec::new();
+            for (oid, other) in self.active_pieces.iter() {
+                if oid == player_id { continue; }
+                if other.hidden_ticks > 0 { continue; }
+                if other.cells().iter().any(|(ox, oy)| next_cells.iter().any(|(cx, cy)| ox == cx && oy == cy)) {
+                    to_remove.push(oid.clone());
+                }
+            }
+            for oid in to_remove {
+                self.active_pieces.remove(&oid);
+                self.hidden_respawn.retain(|(pid, _)| pid != &oid);
+                self.hidden_respawn.push((oid.clone(), self.tick_count + 1));
+            }
+            // Move down into the cleared space.
+            if let Some(p) = self.active_pieces.get_mut(player_id) { p.y += 1; }
+            hits.extend(self.collect_bubble_hits_for_piece(player_id));
+            return (true, hits);
+        }
+
         if board::can_place(&self.board, piece.kind, piece.rotation, piece.x, piece.y + 1, player_id, &self.active_pieces) {
             if let Some(p) = self.active_pieces.get_mut(player_id) { p.y += 1; }
             hits.extend(self.collect_bubble_hits_for_piece(player_id));
@@ -408,12 +442,12 @@ impl Game {
     }
 
     pub fn has_fast_pieces(&self) -> bool {
-        self.phase == Phase::Playing && self.active_pieces.values().any(|p| p.fast_left > 0 && p.hidden_ticks == 0)
+        self.phase == Phase::Playing && self.active_pieces.values().any(|p| (p.fast_left > 0 || p.chomping) && p.hidden_ticks == 0)
     }
 
     pub fn tick_fast(&mut self, players: &[Player]) -> (bool, Vec<BubbleHit>) {
         if self.phase != Phase::Playing { return (false, Vec::new()); }
-        let mut ids: Vec<String> = self.active_pieces.iter().filter(|(_,p)| p.fast_left > 0 && p.hidden_ticks == 0).map(|(id,_)| id.clone()).collect();
+        let mut ids: Vec<String> = self.active_pieces.iter().filter(|(_,p)| (p.fast_left > 0 || p.chomping) && p.hidden_ticks == 0).map(|(id,_)| id.clone()).collect();
         ids.sort_by(|a, b| {
             let ya = self.active_pieces.get(a).map(|p| p.y).unwrap_or(0);
             let yb = self.active_pieces.get(b).map(|p| p.y).unwrap_or(0);
@@ -683,7 +717,31 @@ impl Game {
                 if let Some(p) = self.active_pieces.get_mut(player_id) { p.slow_left = 60; p.fast_left = 0; }
             }
             BubbleKind::Red => {
-                if let Some(p) = self.active_pieces.get_mut(player_id) { p.destructive_left = 30; }
+                if let Some(p) = self.active_pieces.get_mut(player_id) {
+                    p.chomping = true;
+                    p.destructive_left = 0;
+                    p.slow_left = 0;
+                    p.fast_left = 0;
+                }
+                // Immediately chomp anything already overlapped at the point of contact.
+                if let Some(piece) = self.active_pieces.get(player_id).cloned() {
+                    for (cx, cy) in piece.cells() {
+                        if cy >= 0 { self.destroy_locked_at(cx, cy); }
+                    }
+                    let mut to_remove: Vec<String> = Vec::new();
+                    for (oid, other) in self.active_pieces.iter() {
+                        if oid == player_id { continue; }
+                        if other.hidden_ticks > 0 { continue; }
+                        if other.cells().iter().any(|(ox, oy)| piece.cells().iter().any(|(cx, cy)| ox == cx && oy == cy)) {
+                            to_remove.push(oid.clone());
+                        }
+                    }
+                    for oid in to_remove {
+                        self.active_pieces.remove(&oid);
+                        self.hidden_respawn.retain(|(pid, _)| pid != &oid);
+                        self.hidden_respawn.push((oid, self.tick_count + 1));
+                    }
+                }
             }
             BubbleKind::Orange => {
                 let mut rng = rand::thread_rng();

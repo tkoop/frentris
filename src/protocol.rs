@@ -27,6 +27,8 @@ pub struct ActivePieceView {
     pub y: i32,
     pub rotation: u8,
     pub cells: Vec<[i32; 2]>, // [x, y] board coordinates
+    #[serde(default)]
+    pub chomping: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
