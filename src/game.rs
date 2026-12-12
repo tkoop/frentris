@@ -111,6 +111,8 @@ pub struct Game {
     pub next_bubble_tick: u64,
     pub hidden_respawn: Vec<(String, u64)>, // (player_id, tick_count_when)
     pub ending_ticks: u8,
+    pub level_pause_ms: u16,
+    pub level_banner: Option<u32>,
 }
 
 impl Game {
@@ -132,6 +134,8 @@ impl Game {
             next_bubble_tick: 8,
             hidden_respawn: Vec::new(),
             ending_ticks: 0,
+            level_pause_ms: 0,
+            level_banner: None,
         }
     }
 
@@ -152,6 +156,8 @@ impl Game {
         self.next_bubble_tick = 8;
         self.hidden_respawn.clear();
         self.ending_ticks = 0;
+        self.level_pause_ms = 0;
+        self.level_banner = None;
     }
 
     pub fn start(&mut self, players: &[Player]) -> Result<(), String> {
@@ -170,7 +176,13 @@ impl Game {
         self.lines = 0;
         self.level = 1;
         self.phase = Phase::Playing;
+        self.level_pause_ms = 1500;
+        self.level_banner = Some(1);
         self.rebuild_bags_and_pieces(&active);
+        if self.phase != Phase::Playing {
+            self.level_pause_ms = 0;
+            self.level_banner = None;
+        }
         Ok(())
     }
 
@@ -251,6 +263,7 @@ impl Game {
             killer_id: self.killer_id.clone(),
             you: you.map(|s| s.to_string()),
             bubbles: self.bubbles.iter().map(|b| BubbleInfo { id: b.id.clone(), kind: b.kind.as_str().to_string(), x: b.x, y: b.y }).collect(),
+            level_banner: self.level_banner,
         }
     }
 
@@ -276,6 +289,9 @@ impl Game {
 
     pub fn apply_input(&mut self, player_id: &str, action: &str, players: &[Player]) -> (bool, Vec<BubbleHit>) {
         if self.phase != Phase::Playing {
+            return (false, Vec::new());
+        }
+        if self.level_pause_ms > 0 {
             return (false, Vec::new());
         }
         let Some(piece) = self.active_pieces.get(player_id).cloned() else {
@@ -406,6 +422,14 @@ impl Game {
         if self.phase != Phase::Playing {
             return (false, Vec::new());
         }
+        if self.level_pause_ms > 0 {
+            let step = self.tick_interval_ms() as u16;
+            self.level_pause_ms = self.level_pause_ms.saturating_sub(step);
+            if self.level_pause_ms == 0 {
+                self.level_banner = None;
+            }
+            return (true, Vec::new());
+        }
         self.tick_count += 1;
         self.process_hidden_respawns(players);
         // expire bubbles
@@ -442,11 +466,12 @@ impl Game {
     }
 
     pub fn has_fast_pieces(&self) -> bool {
-        self.phase == Phase::Playing && self.active_pieces.values().any(|p| (p.fast_left > 0 || p.chomping) && p.hidden_ticks == 0)
+        self.phase == Phase::Playing && self.level_pause_ms == 0 && self.active_pieces.values().any(|p| (p.fast_left > 0 || p.chomping) && p.hidden_ticks == 0)
     }
 
     pub fn tick_fast(&mut self, players: &[Player]) -> (bool, Vec<BubbleHit>) {
         if self.phase != Phase::Playing { return (false, Vec::new()); }
+        if self.level_pause_ms > 0 { return (false, Vec::new()); }
         let mut ids: Vec<String> = self.active_pieces.iter().filter(|(_,p)| (p.fast_left > 0 || p.chomping) && p.hidden_ticks == 0).map(|(id,_)| id.clone()).collect();
         ids.sort_by(|a, b| {
             let ya = self.active_pieces.get(a).map(|p| p.y).unwrap_or(0);
@@ -514,7 +539,14 @@ impl Game {
             } * self.level;
             self.score += add;
             self.lines += cleared;
-            self.level = (self.lines / 10) + 1;
+            let new_level = (self.lines / 10) + 1;
+            if new_level > self.level {
+                self.level = new_level;
+                self.level_pause_ms = 1500;
+                self.level_banner = Some(new_level);
+            } else {
+                self.level = new_level;
+            }
         }
 
         if locks_above {

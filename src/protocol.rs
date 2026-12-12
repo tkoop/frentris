@@ -89,6 +89,8 @@ pub struct GameSnapshot {
     pub killer_id: Option<String>,
     pub you: Option<String>,
     pub bubbles: Vec<BubbleInfo>,
+    #[serde(default)]
+    pub level_banner: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

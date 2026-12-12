@@ -8,6 +8,7 @@
   let players = [];
   let phase = 'lobby'; // lobby | playing | game_over
   let latestSnapshot = null;
+  let lastAnnouncedLevel = 0;
   let reconnectTimer = null;
   let reconnectDelay = 800;
   let prevLines = 0;
@@ -64,6 +65,8 @@
   const phaseChip = document.getElementById('phaseChip');
 
   const gameOverlay = document.getElementById('gameOverlay');
+  const levelBanner = document.getElementById('levelBanner');
+  const levelBannerText = document.getElementById('levelBannerText');
   const overlayEyebrow = document.getElementById('overlayEyebrow');
   const overlayTitle = document.getElementById('overlayTitle');
   const overlayMessage = document.getElementById('overlayMessage');
@@ -127,6 +130,11 @@
   function sfxLineClear() { beep({freq: 520, dur: 0.08, type:'sine', vol:0.05}); beep({freq: 780, dur: 0.1, type:'sine', vol:0.05, when:0.06}); }
   function sfxGameOver() { beep({freq: 260, dur: 0.12, type:'triangle', vol:0.05, sweep:-120}); beep({freq: 160, dur: 0.18, type:'triangle', vol:0.04, when:0.1, sweep:-80}); }
   function sfxReady() { beep({freq: 440, dur: 0.06, type:'sine', vol:0.04}); beep({freq: 660, dur: 0.08, type:'sine', vol:0.04, when:0.05}); }
+  function sfxLevelUp() {
+    beep({freq: 523, dur: 0.08, type:'sine', vol:0.05});
+    beep({freq: 659, dur: 0.08, type:'sine', vol:0.05, when:0.07});
+    beep({freq: 784, dur: 0.14, type:'sine', vol:0.06, when:0.14});
+  }
 
   const BUBBLE_COLORS = {
     black:'#3f3f46', white:'#e7ecef', red:'#e86b6b', orange:'#f2a65a',
@@ -420,6 +428,8 @@
         // if we got a lobby update while in game_over phase locally, respect server
         if (phase === 'lobby') {
           latestSnapshot = null;
+          lastAnnouncedLevel = 0;
+          hideLevelBanner();
           hideOverlay();
         }
         syncMyNameFromPlayers();
@@ -433,6 +443,9 @@
         hideOverlay();
         prevLines = 0;
         prevLockedCount = 0;
+        lastAnnouncedLevel = 0;
+        if (levelBanner) levelBanner.classList.add('hidden');
+        { const bw = boardCanvas ? boardCanvas.closest('.board-wrap') : null; if (bw) bw.classList.remove('level-paused'); }
         sfxReady();
         syncView();
         renderPlayers();
@@ -459,6 +472,8 @@
         phase = 'lobby';
         players = [];
         latestSnapshot = null;
+        lastAnnouncedLevel = 0;
+        hideLevelBanner();
         hideOverlay();
         clearRoomHash();
         showKickedNotice(msg.message || 'You were kicked from the lobby.');
@@ -638,6 +653,22 @@
     linesValue.textContent = String(snap.lines);
     levelValue.textContent = String(snap.level);
     boardSubtitle.textContent = 'Shared board · ' + snap.board_width + '×' + snap.board_height + ' · ' + players.filter(p=>p.connected).length + ' player(s)';
+
+    const bannerLevel = snap.level_banner || null;
+    const boardWrap = boardCanvas ? boardCanvas.closest('.board-wrap') : null;
+    if (bannerLevel) {
+      if (lastAnnouncedLevel !== bannerLevel) {
+        if (lastAnnouncedLevel > 0 && bannerLevel > lastAnnouncedLevel) sfxLevelUp();
+        lastAnnouncedLevel = bannerLevel;
+      }
+      if (levelBannerText) levelBannerText.textContent = 'Level ' + bannerLevel;
+      if (levelBanner) levelBanner.classList.remove('hidden');
+      if (boardWrap) boardWrap.classList.add('level-paused');
+    } else {
+      if (levelBanner) levelBanner.classList.add('hidden');
+      if (boardWrap) boardWrap.classList.remove('level-paused');
+      if (snap.level) lastAnnouncedLevel = Math.max(lastAnnouncedLevel || 0, snap.level);
+    }
 
     renderBoard(snap);
     renderPreview(snap);
@@ -1016,6 +1047,12 @@
 
   function hideOverlay() {
     gameOverlay.classList.add('hidden');
+  }
+
+  function hideLevelBanner() {
+    if (levelBanner) levelBanner.classList.add('hidden');
+    const bw = boardCanvas ? boardCanvas.closest('.board-wrap') : null;
+    if (bw) bw.classList.remove('level-paused');
   }
 
   function showKickedNotice(message) {

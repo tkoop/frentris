@@ -576,6 +576,40 @@ h1 {
   color: #4a4352;
 }
 .overlay-card p { margin: 0 0 18px; }
+
+.level-banner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+}
+.level-banner.hidden { display: none; }
+.level-banner-card {
+  background: rgba(255, 250, 246, 0.92);
+  border: 1px solid #eadfd8;
+  border-radius: 16px;
+  padding: 18px 28px;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(90, 70, 80, 0.12);
+  min-width: 180px;
+}
+.level-banner-card .overlay-eyebrow { margin-bottom: 6px; }
+.level-banner-card h3 {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: #4e4654;
+}
+.board-wrap.level-paused #boardCanvas {
+  filter: blur(4px) saturate(0.8);
+  opacity: 0.45;
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
 .overlay-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -780,6 +814,9 @@ h1 {
   .overlay::before { background: rgba(20, 18, 24, 0.6); backdrop-filter: blur(8px) saturate(0.7); -webkit-backdrop-filter: blur(8px) saturate(0.7); }
   .overlay-card { background: #302d36; border-color: #4a4652; box-shadow: 0 18px 50px rgba(0,0,0,0.35); }
   .overlay-stats .stat { background: #35323c; border-color: #47434f; }
+  .level-banner-card { background: rgba(48,45,54,0.94); border-color: #4a4652; box-shadow: 0 10px 28px rgba(0,0,0,0.28); }
+  .level-banner-card h3 { color: #ece7e2; }
+  .board-wrap.level-paused #boardCanvas { opacity: 0.38; }
   .stats-card .stat { background: #35323c; border-color: #47434f; }
   .preview-wrap { background: #35323c; border-color: #47434f; }
   #previewCanvas { background: #35323c; }
