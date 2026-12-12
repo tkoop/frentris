@@ -24,7 +24,7 @@ PORT=8080 cargo run
 
 ## How it works
 
-- One shared lobby for everyone.
+- Create or join a room to play with others.
 - Enter a name (a random one is suggested) and hit **Ready**.
 - When everyone connected is ready, the game starts.
 - The board is **8 columns wide per player** (height 20). All players' pieces fall on the same board and collide with each other.
