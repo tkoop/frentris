@@ -735,12 +735,12 @@ impl Game {
         for idx in consumed.into_iter().rev() {
             let b = self.bubbles.remove(idx);
             hits.push(BubbleHit { kind: b.kind, by: player_id.to_string(), x: b.x, y: b.y });
-            self.apply_bubble_effect(player_id, b.kind);
+            self.apply_bubble_effect(player_id, b.kind, b.x, b.y);
         }
         hits
     }
 
-    fn apply_bubble_effect(&mut self, player_id: &str, kind: BubbleKind) {
+    fn apply_bubble_effect(&mut self, player_id: &str, kind: BubbleKind, bubble_x: i32, bubble_y: i32) {
         match kind {
             BubbleKind::Black => {
                 if let Some(p) = self.active_pieces.get_mut(player_id) { p.fast_left = 60; p.slow_left = 0; }
@@ -832,15 +832,18 @@ impl Game {
             }
             BubbleKind::Blue => {
                 if let Some(p) = self.active_pieces.get_mut(player_id) {
-                    let old_kind = p.kind; let old_rot = p.rotation;
+                    let old_kind = p.kind; let old_rot = p.rotation; let old_x = p.x; let old_y = p.y;
                     p.kind = Kind::I; p.rotation = 1;
+                    // Align the 1-wide vertical I (rotation 1 column is x+2) to the bubble's square.
+                    p.x = bubble_x - 2;
+                    p.y = bubble_y - 1;
                     if !board::can_place_ignore_active(&self.board, p.kind, p.rotation, p.x, p.y) {
-                        // try nudges
+                        // try nudges (prefer keeping column aligned)
                         let mut ok = false;
-                        for (kx,ky) in [(0,0),(-1,0),(1,0),(-2,0),(2,0),(0,-1),(0,1)] {
+                        for (kx,ky) in [(0,0),(0,-1),(0,1),(0,-2),(0,2),(-1,0),(1,0),(-2,0),(2,0)] {
                             if board::can_place_ignore_active(&self.board, p.kind, p.rotation, p.x+kx, p.y+ky) { p.x+=kx; p.y+=ky; ok=true; break; }
                         }
-                        if !ok { p.kind = old_kind; p.rotation = old_rot; }
+                        if !ok { p.kind = old_kind; p.rotation = old_rot; p.x = old_x; p.y = old_y; }
                     }
                 }
             }
