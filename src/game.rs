@@ -176,7 +176,7 @@ impl Game {
         self.lines = 0;
         self.level = 1;
         self.phase = Phase::Playing;
-        self.level_pause_ms = 2000;
+        self.level_pause_ms = 1800;
         self.level_banner = Some(1);
         self.rebuild_bags_and_pieces(&active);
         if self.phase != Phase::Playing {
@@ -542,7 +542,7 @@ impl Game {
             let new_level = (self.lines / 10) + 1;
             if new_level > self.level {
                 self.level = new_level;
-                self.level_pause_ms = 2000;
+                self.level_pause_ms = 1800;
                 self.level_banner = Some(new_level);
             } else {
                 self.level = new_level;
