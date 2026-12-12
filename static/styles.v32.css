@@ -577,29 +577,7 @@ h1 {
 }
 .overlay-card p { margin: 0 0 18px; }
 
-.level-banner {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  z-index: 4;
-  border-radius: 14px;
-}
-.level-banner::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(248, 244, 241, 0.35);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  border-radius: 14px;
-}
-.level-banner.hidden { display: none; }
 .level-banner-card {
-  position: relative;
-  z-index: 1;
   max-width: 360px;
   width: min(360px, 100%);
   padding: 28px 24px 22px;
@@ -821,7 +799,6 @@ h1 {
   .overlay::before { background: rgba(20, 18, 24, 0.6); backdrop-filter: blur(8px) saturate(0.7); -webkit-backdrop-filter: blur(8px) saturate(0.7); }
   .overlay-card { background: #302d36; border-color: #4a4652; box-shadow: 0 18px 50px rgba(0,0,0,0.35); }
   .overlay-stats .stat { background: #35323c; border-color: #47434f; }
-  .level-banner::before { background: rgba(35, 32, 40, 0.35); }
   .overlay-card h3 { color: #ece7e2; }
   .board-wrap.level-paused #boardCanvas { opacity: 0.38; }
   .stats-card .stat { background: #35323c; border-color: #47434f; }
